@@ -1321,6 +1321,9 @@ void main(){
     hud.classList.remove('boot'); hud.classList.add('breach');
   }
   $('eject').addEventListener('click', eject);
+  // deep link: #stage-1 … #stage-20 opens the flight at that waypoint
+  var deep = /^#stage-(\d+)$/.exec(location.hash);
+  if (deep) { window.scrollTo(0, clamp(+deep[1] - 1, 0, NW - 1) / (NW - 1) * maxScroll()); lastY = window.scrollY; }
   readScroll(); progress = target;
 
   /* ---------- resolution: native pixels first; a slow GPU loses ray steps before it loses sharpness ---------- */
