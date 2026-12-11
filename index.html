@@ -1323,8 +1323,13 @@ void main(){
   $('eject').addEventListener('click', eject);
   // deep link: #stage-1 … #stage-20 opens the flight at that waypoint
   var deep = /^#stage-(\d+)$/.exec(location.hash);
-  if (deep) { window.scrollTo(0, clamp(+deep[1] - 1, 0, NW - 1) / (NW - 1) * maxScroll()); lastY = window.scrollY; }
-  readScroll(); progress = target;
+  readScroll();
+  if (deep) {
+    target = clamp(+deep[1] - 1, 0, NW - 1);
+    window.scrollTo({ top: target / (NW - 1) * maxScroll(), behavior: 'instant' });
+    lastY = window.scrollY;
+  }
+  progress = target;
 
   /* ---------- resolution: native pixels first; a slow GPU loses ray steps before it loses sharpness ---------- */
   var TIERS = [[1, 260], [1, 190], [1, 140], [0.85, 140], [0.75, 120], [0.6, 110], [0.45, 100], [0.33, 90]];
