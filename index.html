@@ -1,0 +1,1454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nikhil Khanna · Earth to Black Hole</title>
+<meta name="description" content="Portfolio of Nikhil Khanna, software engineer building LLM agent systems. A scroll-driven WebGL2 flight with real physics, from Bengaluru through the atmosphere and the Solar System to Sagittarius A*, the black hole at the centre of the Milky Way.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* One committed world: a pilot's helmet visor over a ray-traced universe.
+   Fixed WebGL canvas, fixed SVG HUD whose colour mode changes per waypoint, story cards scroll past. */
+:root{
+  color-scheme: dark;
+  --void:#010205;
+  --ink:#f1f6fa;
+  --dim:#9db0bd;
+  --display:"Bricolage Grotesque","Helvetica Neue",Arial,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  --h0:#ffffff; --h1:#e4eef6; --h2:#9fb6c6;
+}
+body[data-mode="scout"]{ --h1:#7be6c9; --h2:#ff5f57; }
+body[data-mode="diag"]{ --h1:#ffb347; --h2:#ffd99c; }
+body[data-mode="combat"]{ --h1:#ff4f66; --h2:#ffa0ab; }
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--void);color:var(--ink)}
+html.locked,html.locked body{overflow:hidden}
+body{font-family:var(--mono);overflow-x:hidden}
+
+canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block;z-index:0}
+
+/* ---------- HUD ---------- */
+.hud{position:fixed;inset:0;width:100vw;height:100vh;z-index:3;pointer-events:none;overflow:visible}
+.hud path,.hud line,.hud rect,.hud circle,.hud polygon{fill:none;stroke:var(--h1);stroke-width:1.15;transition:stroke .6s}
+.hud .s2{stroke:var(--h2)}
+.hud .dim{opacity:.38}
+.hud .thick{stroke-width:3.2}
+.hud .track{stroke-width:15;opacity:.13}
+.hud .gfill{stroke-width:15;opacity:.62;stroke-dasharray:0 100}
+.hud .sweepfill{fill:var(--h1);stroke:none;opacity:.16}
+.hud .solid{fill:var(--h1);stroke:none;transition:fill .6s}
+.hud .solid2{fill:var(--h2);stroke:none}
+.hud .soft{fill:var(--h1);fill-opacity:.12}
+.hud text{font-family:var(--mono);fill:var(--h1);stroke:none;letter-spacing:.12em;transition:fill .6s}
+.hud .t2{fill:var(--h2)}
+.hud .t0{fill:var(--h0)}
+.hud .tiny{font-size:9px}
+.hud .small{font-size:11px}
+.hud .mid{font-size:13px;letter-spacing:.2em}
+.hud .big{font-family:var(--display);font-weight:800;font-size:30px;letter-spacing:-.01em}
+.hud .part{transform-box:fill-box;transform-origin:center}
+.hud .sweep{animation:spin 4.2s linear infinite}
+.hud .sweep.r{animation-duration:2.6s}
+@keyframes spin{to{transform:rotate(360deg)}}
+.hud .blink{animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:.15}}
+
+/* breach: every part is sucked toward the centre */
+.hud.breach .part{animation:suck 1.95s cubic-bezier(.55,0,.95,.35) forwards;animation-delay:var(--bd,0s)}
+@keyframes suck{
+  0%{transform:none;opacity:1}
+  12%{transform:translate(calc(var(--dx) * -.05),calc(var(--dy) * -.05)) rotate(calc(var(--rot) * -.15));opacity:.5}
+  24%{opacity:1}
+  100%{transform:translate(var(--dx),var(--dy)) rotate(var(--rot)) scale(0);opacity:0}
+}
+/* boot: strokes draw themselves, text blinks on */
+.hud.boot .part :is(path,line,rect,circle,polygon):not(.gfill):not(.track):not(.sweepfill):not(.solid):not(.solid2){
+  stroke-dasharray:1;stroke-dashoffset:1;animation:draw 1.15s ease-out forwards;animation-delay:var(--bd,0s)}
+.hud.boot .part text{opacity:0;animation:typeon .5s steps(4) forwards;animation-delay:calc(var(--bd,0s) + .45s)}
+@keyframes draw{to{stroke-dashoffset:0}}
+@keyframes typeon{to{opacity:1}}
+
+/* visor glass */
+.glass{position:fixed;inset:0;z-index:2;pointer-events:none;
+  background:
+    radial-gradient(ellipse 85% 80% at 50% 50%,transparent 55%,rgba(1,2,5,.7) 100%);}
+
+/* ---------- story cards ---------- */
+#scroller{position:relative;z-index:4}
+.wp{min-height:115svh;display:flex;align-items:center;padding:0 5vw;pointer-events:none}
+.wp.right{justify-content:flex-end}
+.card{
+  position:relative;width:min(372px,88vw);padding:20px 22px 22px;
+  background:rgba(2,5,10,.56);backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);
+  border:1px solid color-mix(in srgb,var(--h1) 40%,transparent);
+  opacity:0;transform:translateY(22px);transition:opacity .8s,transform .8s,border-color .6s;
+}
+.card.lit{opacity:1;transform:none}
+.card::before,.card::after{content:"";position:absolute;width:14px;height:14px;border:2px solid var(--h1);transition:border-color .6s}
+.card::before{top:-2px;left:-2px;border-right:0;border-bottom:0}
+.card::after{bottom:-2px;right:-2px;border-left:0;border-top:0}
+.card header{display:flex;justify-content:space-between;gap:12px;font-size:.6rem;letter-spacing:.2em;
+  text-transform:uppercase;color:var(--h1);margin-bottom:14px;padding-bottom:9px;
+  border-bottom:1px dashed color-mix(in srgb,var(--h1) 35%,transparent);transition:color .6s}
+.card header span:last-child{color:var(--dim)}
+h1,h2{font-family:var(--display);font-weight:800;margin:0;line-height:.98;letter-spacing:-.025em;text-wrap:balance}
+h1{font-size:clamp(2.4rem,5vw,3.5rem)}
+h2{font-size:clamp(1.55rem,3vw,2.15rem)}
+.card p{font-family:var(--display);font-weight:500;font-size:1rem;line-height:1.55;color:var(--dim);margin:.85rem 0 0}
+.card p b{color:var(--ink);font-weight:500}
+.card p em{color:var(--h1);font-style:normal;transition:color .6s}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.tags span{font-size:.6rem;letter-spacing:.14em;color:var(--h1);border:1px solid color-mix(in srgb,var(--h1) 40%,transparent);padding:3px 7px;transition:color .6s}
+.proj{border-left:2px solid var(--h1);padding:7px 0 7px 12px;margin-top:11px;transition:border-color .6s}
+.proj h3{font-family:var(--display);font-size:1rem;margin:0 0 .15rem;font-weight:800}
+.proj div{font-size:.62rem;letter-spacing:.12em;color:var(--h1)}
+.proj p{font-size:.86rem;margin:.25rem 0 0}
+.contact{display:block;margin-top:14px;font-size:.78rem;letter-spacing:.06em;color:var(--h1)}
+.eject{pointer-events:auto;cursor:pointer;margin-top:18px;display:inline-flex;align-items:center;gap:11px;
+  font-family:var(--mono);font-size:.66rem;letter-spacing:.24em;text-transform:uppercase;
+  color:#ff4f66;background:rgba(255,79,102,.08);border:1px solid #ff4f66;padding:12px 16px}
+.eject:hover{background:#ff4f66;color:var(--void)}
+.eject:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.eject i{width:8px;height:8px;background:currentColor;transform:rotate(45deg)}
+
+.cue{position:fixed;left:50%;bottom:9vh;transform:translateX(-50%);z-index:5;pointer-events:none;
+  font-size:.6rem;letter-spacing:.32em;color:var(--h1);transition:opacity .5s;text-align:center}
+.cue b{display:block;width:1px;height:26px;background:linear-gradient(var(--h1),transparent);margin:8px auto 0}
+.credit{position:fixed;left:50%;bottom:8px;transform:translateX(-50%);z-index:5;pointer-events:none;
+  font-size:.52rem;letter-spacing:.1em;color:rgba(157,176,189,.55);white-space:nowrap}
+#flash{position:fixed;inset:0;z-index:9;pointer-events:none;background:#fff;opacity:0}
+
+/* launch site silhouette: drops away in the first kilometres of the climb */
+.skyline{position:fixed;left:0;right:0;bottom:0;width:100%;height:24vh;z-index:1;pointer-events:none;will-change:transform}
+.skyline path{fill:#030507}
+.skyline .win{fill:#ffcf8a;opacity:.55}
+
+/* mission log caption */
+#cap{position:fixed;left:50%;bottom:calc(8vh + 18px);transform:translateX(-50%);z-index:5;width:min(620px,86vw);
+  pointer-events:none;text-align:center;transition:opacity .45s}
+#cap b{display:block;font-size:.6rem;letter-spacing:.3em;color:var(--h1);margin-bottom:6px;transition:color .6s}
+#cap span{font-family:var(--display);font-weight:500;font-size:.95rem;line-height:1.5;color:#dfe8ee;
+  text-shadow:0 1px 10px rgba(0,0,0,.9)}
+#cap.swap{opacity:0}
+
+/* target brackets on real objects */
+.mk{position:fixed;left:0;top:0;z-index:3;pointer-events:none;white-space:nowrap;display:none}
+.mk i{position:absolute;left:-9px;top:-9px;width:18px;height:18px;border:1px solid var(--h1);transition:border-color .6s}
+.mk i::after{content:"";position:absolute;left:7px;top:7px;width:2px;height:2px;background:var(--h1)}
+.mk span{position:absolute;left:14px;top:-16px;font-size:9px;letter-spacing:.14em;color:var(--h1);
+  text-shadow:0 0 6px #000;transition:color .6s}
+.mk span em{font-style:normal;color:var(--h2)}
+#nogl{position:fixed;inset:0;z-index:10;display:grid;place-items:center;padding:30px;background:var(--void);
+  text-align:center;color:var(--dim);font-size:.88rem;line-height:1.7}
+
+@media (max-width:760px){
+  .wp,.wp.right{justify-content:center;align-items:flex-end;padding:0 16px 16vh}
+  .card{width:100%}
+  .credit{white-space:normal;width:90vw;text-align:center}
+}
+@media (prefers-reduced-motion:reduce){
+  .card{transition:none;opacity:1;transform:none}
+  .hud .sweep,.hud .blink{animation:none}
+}
+</style>
+</head>
+<body data-mode="dormant">
+
+<canvas id="gl"></canvas>
+<div class="glass"></div>
+
+<svg class="hud boot" id="hud" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <!-- visor top-left -->
+  <g class="part">
+    <path d="M62 140 Q250 66 540 46"/>
+    <g transform="rotate(-10 160 100)"><rect x="118" y="90" width="78" height="17"/><text x="157" y="102" class="tiny" text-anchor="middle">SYS</text></g>
+    <g transform="rotate(-6.5 270 82)"><rect x="228" y="72" width="78" height="17"/><text x="267" y="84" class="tiny" text-anchor="middle">NAV</text></g>
+    <g transform="rotate(-3.6 380 68)"><rect class="soft" x="338" y="60" width="78" height="17"/><text x="377" y="72" class="tiny" text-anchor="middle">COMMS</text></g>
+    <path class="dim" d="M450 64 l60 -6 M450 70 l40 -4"/>
+  </g>
+  <!-- visor top-right -->
+  <g class="part">
+    <path d="M1538 140 Q1350 66 1060 46"/>
+    <g transform="rotate(10 1440 100)"><rect x="1404" y="90" width="78" height="17"/><text x="1443" y="102" class="tiny" text-anchor="middle">LIDAR</text></g>
+    <g transform="rotate(6.5 1330 82)"><rect x="1294" y="72" width="78" height="17"/><text x="1333" y="84" class="tiny" text-anchor="middle">SHLD</text></g>
+    <g transform="rotate(3.6 1220 68)"><rect class="soft" x="1184" y="60" width="78" height="17"/><text x="1223" y="72" class="tiny" text-anchor="middle">THRM</text></g>
+    <path class="dim" d="M1150 64 l-60 -6 M1150 70 l-40 -4"/>
+  </g>
+  <!-- visor edges -->
+  <g class="part">
+    <path d="M46 250 Q24 450 46 650"/><path class="dim" d="M58 300 h10 M54 350 h10 M52 400 h10 M52 450 h14 M52 500 h10 M54 550 h10 M58 600 h10"/>
+  </g>
+  <g class="part">
+    <path d="M1554 250 Q1576 450 1554 650"/><path class="dim" d="M1542 300 h-10 M1546 350 h-10 M1548 400 h-10 M1548 450 h-14 M1548 500 h-10 M1546 550 h-10 M1542 600 h-10"/>
+  </g>
+  <!-- top centre: waypoint -->
+  <g class="part">
+    <path class="dim" d="M620 122 H980 M620 118 v8 M665 120 v4 M710 118 v8 M755 120 v4 M800 116 v12 M845 120 v4 M890 118 v8 M935 120 v4 M980 118 v8"/>
+    <text id="wpTxt" x="800" y="104" class="mid" text-anchor="middle">WAYPOINT 01 · LOW EARTH ORBIT</text>
+    <text id="coordTxt" x="800" y="146" class="tiny t2" text-anchor="middle">12.97°N 77.59°E · BENGALURU BELOW</text>
+  </g>
+  <!-- mode lock + status -->
+  <g class="part">
+    <rect x="712" y="272" width="176" height="20"/>
+    <text id="modeTxt" x="800" y="286" class="tiny" text-anchor="middle">DORMANT</text>
+    <text id="statusTxt" x="800" y="314" class="tiny t2" text-anchor="middle">LINKING NASA IMAGERY</text>
+  </g>
+  <!-- chevrons -->
+  <g class="part"><path class="thick" d="M774 236 L787 249 L800 236 M800 236 L813 249 L826 236"/></g>
+  <g class="part"><path class="thick" d="M774 676 L787 663 L800 676 M800 676 L813 663 L826 676"/></g>
+  <!-- reticle -->
+  <g class="part">
+    <circle cx="800" cy="450" r="46"/>
+    <path class="thick" d="M751 453 A49 49 0 0 0 849 453"/>
+    <circle cx="800" cy="450" r="9"/>
+    <path d="M800 396 v-12 M800 504 v12 M746 450 h-12 M854 450 h12"/>
+    <path class="dim" d="M800 450 m-62 -62 h8 m-8 0 v8 M800 450 m62 -62 h-8 m8 0 v8 M800 450 m-62 62 h8 m-8 0 v-8 M800 450 m62 62 h-8 m8 0 v-8"/>
+  </g>
+  <!-- horizon line -->
+  <g class="part">
+    <path d="M330 450 H702 M898 450 H1270"/>
+    <path d="M380 443 v14 M430 446 v8 M480 443 v14 M530 446 v8 M580 443 v14 M630 446 v8 M970 446 v8 M1020 443 v14 M1070 446 v8 M1120 443 v14 M1170 446 v8 M1220 443 v14"/>
+    <text x="480" y="436" class="tiny" text-anchor="middle">00.00</text>
+    <text x="1120" y="436" class="tiny" text-anchor="middle">00.00</text>
+  </g>
+  <!-- pitch brackets -->
+  <g class="part">
+    <path d="M624 330 V570 M624 330 h12 M624 570 h12 M976 330 V570 M976 330 h-12 M976 570 h-12"/>
+    <path class="dim" d="M624 360 h6 M624 390 h6 M624 420 h6 M624 480 h6 M624 510 h6 M624 540 h6 M976 360 h-6 M976 390 h-6 M976 420 h-6 M976 480 h-6 M976 510 h-6 M976 540 h-6"/>
+    <text x="612" y="454" class="tiny" text-anchor="end">0°</text>
+    <text x="988" y="454" class="tiny">0°</text>
+  </g>
+  <!-- left gauge: velocity -->
+  <g class="part">
+    <path class="track" d="M547.2 662.1 A330 330 0 0 1 547.2 237.9" pathLength="100"/>
+    <path id="arcL" class="gfill" d="M547.2 662.1 A330 330 0 0 1 547.2 237.9" pathLength="100"/>
+    <path class="dim" d="M570.2 642.8 A300 300 0 0 1 570.2 257.2"/>
+    <text x="520" y="226" class="tiny" text-anchor="middle">VELOCITY</text>
+    <text id="gamTxt" x="520" y="690" class="tiny t2" text-anchor="middle">γ 1.000</text>
+  </g>
+  <!-- right gauge: gravity well -->
+  <g class="part">
+    <path class="track" d="M1052.8 662.1 A330 330 0 0 0 1052.8 237.9" pathLength="100"/>
+    <path id="arcR" class="gfill" d="M1052.8 662.1 A330 330 0 0 0 1052.8 237.9" pathLength="100"/>
+    <path class="dim" d="M1029.8 642.8 A300 300 0 0 0 1029.8 257.2"/>
+    <text x="1080" y="226" class="tiny" text-anchor="middle">LOCAL GRAVITY</text>
+    <text id="gTxt" x="1080" y="690" class="tiny t2" text-anchor="middle">1.00 g</text>
+  </g>
+  <!-- speed readout -->
+  <g class="part">
+    <text id="vNum" x="800" y="540" class="big t0" text-anchor="middle">7.8</text>
+    <text id="vUnit" x="800" y="560" class="tiny" text-anchor="middle">KM / S</text>
+  </g>
+  <!-- diamond: waypoint number -->
+  <g class="part">
+    <polygon class="soft" points="800,586 822,608 800,630 778,608"/>
+    <text id="wpNum" x="800" y="612" class="small t0" text-anchor="middle">01</text>
+  </g>
+  <!-- left radar: Earth -->
+  <g class="part">
+    <circle cx="215" cy="190" r="88"/><circle class="dim" cx="215" cy="190" r="58"/><circle class="dim" cx="215" cy="190" r="28"/>
+    <path class="dim" d="M127 190 h176 M215 102 v176"/>
+    <g class="sweep" style="transform-origin:215px 190px"><path class="sweepfill" d="M215 190 L215 102 A88 88 0 0 1 277.2 127.8 Z"/></g>
+    <circle id="blipE" class="solid2" cx="215" cy="190" r="4"/>
+    <text x="215" y="296" class="tiny" text-anchor="middle">HOME · EARTH</text>
+  </g>
+  <!-- right radar: target -->
+  <g class="part">
+    <circle cx="1385" cy="190" r="88"/><circle class="dim" cx="1385" cy="190" r="58"/><circle class="dim" cx="1385" cy="190" r="28"/>
+    <path class="dim" d="M1297 190 h176 M1385 102 v176"/>
+    <g class="sweep r" style="transform-origin:1385px 190px"><path class="sweepfill" d="M1385 190 L1385 102 A88 88 0 0 1 1447.2 127.8 Z"/></g>
+    <circle id="blipT" class="solid2 blink" cx="1385" cy="110" r="4"/>
+    <text x="1385" y="296" class="tiny" text-anchor="middle">TARGET · SGR A*</text>
+  </g>
+  <!-- ladders -->
+  <g class="part">
+    <path class="s2" d="M112 300 h-12 M112 375 h-8 M112 450 h-16 M112 525 h-8 M112 600 h-12"/>
+    <text id="ladL0" x="94" y="304" class="tiny t2" text-anchor="end">—</text>
+    <text id="ladL1" x="98" y="379" class="tiny t2" text-anchor="end">—</text>
+    <text id="ladL2" x="90" y="454" class="small t0" text-anchor="end">—</text>
+    <text id="ladL3" x="98" y="529" class="tiny t2" text-anchor="end">—</text>
+    <text id="ladL4" x="94" y="604" class="tiny t2" text-anchor="end">—</text>
+  </g>
+  <g class="part">
+    <path class="s2" d="M1488 300 h12 M1488 375 h8 M1488 450 h16 M1488 525 h8 M1488 600 h12"/>
+    <text id="ladR0" x="1506" y="304" class="tiny t2">—</text>
+    <text id="ladR1" x="1502" y="379" class="tiny t2">—</text>
+    <text id="ladR2" x="1510" y="454" class="small t0">—</text>
+    <text id="ladR3" x="1502" y="529" class="tiny t2">—</text>
+    <text id="ladR4" x="1506" y="604" class="tiny t2">—</text>
+  </g>
+  <!-- bottom-left strip -->
+  <g class="part">
+    <g transform="rotate(-5 270 800)">
+      <path class="thick" d="M118 800 H422"/>
+      <text id="s1L" x="120" y="824" class="tiny">ALTITUDE</text><text id="s1V" x="120" y="842" class="small t0">—</text>
+      <text id="s2L" x="270" y="824" class="tiny">OUTSIDE AIR</text><text id="s2V" x="270" y="842" class="small t0">—</text>
+    </g>
+  </g>
+  <!-- bottom-right strip -->
+  <g class="part">
+    <g transform="rotate(5 1330 800)">
+      <path class="thick" d="M1178 800 H1482"/>
+      <text id="s3L" x="1180" y="824" class="tiny">MISSION CLOCK</text><text id="s3V" x="1180" y="842" class="small t0">—</text>
+      <text id="s4L" x="1330" y="824" class="tiny">LAYER</text><text id="s4V" x="1330" y="842" class="small t0">—</text>
+    </g>
+  </g>
+  <!-- scattered markers -->
+  <g class="part">
+    <rect class="dim" x="556" y="176" width="7" height="7"/><rect class="dim" x="1037" y="176" width="7" height="7"/>
+    <rect class="dim" x="556" y="716" width="7" height="7"/><rect class="dim" x="1037" y="716" width="7" height="7"/>
+    <rect class="dim" x="700" y="356" width="5" height="5"/><rect class="dim" x="895" y="356" width="5" height="5"/>
+    <rect class="dim" x="700" y="540" width="5" height="5"/><rect class="dim" x="895" y="540" width="5" height="5"/>
+  </g>
+</svg>
+
+<svg class="skyline" id="skyline" viewBox="0 0 1600 240" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+  <path d="M0 240V178h40v-14h26v22h30v-40h18v-12h22v52h34v-26h28v34h40v-62h12v-18h20v18h14v62h36v-30h44v40h30v-74h26v74h22v-22h40v30h28v-58h16v-10h24v68h38v-36h30v44h42v-28h34v34h26v-80h14v-16h18v16h12v80h40v-46h32v52h30v-20h44v30h22v-66h28v66h36v-36h40v42h26v-24h30v32h38v-54h20v54h30v-26h34v34h26v-44h18v44h40V240z"/>
+  <path d="M1336 240V60h6v-8h10v8h6v180zM1318 240l20-150h4l-14 150zM1372 240l-20-150h-4l14 150zM1300 110h96v4h-96zM1300 150h96v4h-96zM1300 190h96v4h-96z"/>
+  <path class="win" d="M120 196h4v4h-4zM128 204h4v4h-4zM262 170h4v4h-4zM270 186h4v4h-4zM462 180h4v4h-4zM470 192h4v4h-4zM636 196h4v4h-4zM820 182h4v4h-4zM828 196h4v4h-4zM1012 178h4v4h-4zM1020 190h4v4h-4zM1190 200h4v4h-4zM1460 196h4v4h-4zM1468 206h4v4h-4zM1348 70h2v2h-2z"/>
+</svg>
+
+<div class="cue" id="cue">SCROLL TO LAUNCH<b></b></div>
+<div id="cap"><b id="capT">MISSION LOG</b><span id="capX"></span></div>
+<div id="marks"></div>
+<div class="credit">Earth: NASA Blue/Black Marble · Mars: NASA Viking · Moon, Jupiter, Saturn: Solar System Scope (NASA data), CC BY 4.0 · Sky: ESA/Gaia/DPAC, CC BY-SA 3.0 IGO · Physics computed live</div>
+
+<div id="scroller">
+  <section class="wp"><article class="card">
+    <header><span>Data log 01</span><span>Launch site</span></header>
+    <h1>Nikhil Khanna</h1>
+    <p>Software engineer in Bengaluru. I build <b>LLM agent systems</b>, reasoning loops over tools that touch real production platforms. <em>This flight ends at the centre of the galaxy.</em></p>
+    <div class="tags"><span>PYTHON</span><span>JAVA</span><span>AGENTS</span><span>4.5 YRS</span></div>
+  </article></section>
+  <section class="wp"></section>
+  <section class="wp"></section>
+  <section class="wp"></section>
+  <section class="wp right"><article class="card">
+    <header><span>Data log 02</span><span>Low Earth orbit</span></header>
+    <h2>Ten applications, one bug worth telling</h2>
+    <p>The enterprise years. Java business logic, workflow automation, an Angular runtime migration. Then a bulk update where <em>only the first nine records persisted</em> across a paginated selection.</p>
+    <div class="tags"><span>SOFTWARE AG</span><span>IBM</span><span>2022–2025</span></div>
+  </article></section>
+  <section class="wp"></section>
+  <section class="wp"></section>
+  <section class="wp"><article class="card">
+    <header><span>Data log 03</span><span>Solar pass</span></header>
+    <h2>279 seconds</h2>
+    <p>A filesystem walk took <b>279 seconds</b> to answer one question. Replacing it with a <em>124,000-file index</em> is where I stopped delivering configurations and started building systems.</p>
+    <div class="tags"><span>718-PAGE CORPUS</span><span>GROUNDED RETRIEVAL</span></div>
+  </article></section>
+  <section class="wp"></section>
+  <section class="wp"></section>
+  <section class="wp"></section>
+  <section class="wp"></section>
+  <section class="wp"></section>
+  <section class="wp"></section>
+  <section class="wp"></section>
+  <section class="wp"></section>
+  <section class="wp"></section>
+  <section class="wp right"><article class="card">
+    <header><span>Data log 04</span><span>Accretion disk</span></header>
+    <h2>124 tools, one loop</h2>
+    <p>An accretion disk is a loop that never stops feeding. So is a ReAct agent: <b>124 auto-discovered tools</b>, each declaring its own read-only flag, four LLM providers behind one interface. Used by teams in <em>India and Germany</em>.</p>
+    <div class="tags"><span>RUNTIME &gt; CONFIG &gt; DOCS</span><span>NEVER MEMORY</span></div>
+  </article></section>
+  <section class="wp"><article class="card">
+    <header><span>Data log 05</span><span>Event horizon</span></header>
+    <h2>Past this point, only open code</h2>
+    <div class="proj"><h3>Lighthouse</h3><div>PYTHON · K8S · KAFKA</div><p>Diagnoses a Spring Boot service in a cluster: why a pod restarts, which config contradicts the running state.</p></div>
+    <div class="proj"><h3>The hiring machine</h3><div>SCRAPERS · MESSAGING API</div><p>An unattended daily pipeline that hunts my own next job.</p></div>
+    <div class="proj"><h3>Precedence</h3><div>EVAL HARNESS</div><p>Scores whether an agent cited the right source when docs and live state disagree.</p></div>
+  </article></section>
+  <section class="wp right"><article class="card">
+    <header><span>Data log 06</span><span>Final approach</span></header>
+    <h2>Let's build something that reasons</h2>
+    <p>Looking for <b>senior engineering work on agent systems</b>. Remote. I want the problem where the model is the easy part.</p>
+    <span class="contact">[ your contact line goes here ]</span>
+    <button class="eject" id="eject" type="button"><i></i>Eject &amp; return to Earth</button>
+    <p style="font-size:.7rem;letter-spacing:.14em;margin-top:10px">OR SCROLL BACK UP</p>
+  </article></section>
+</div>
+
+<div id="flash"></div>
+<div id="nogl" hidden><div>This flight needs WebGL 2.<br>Your browser or device has it switched off.</div></div>
+
+<script id="vs" type="x-shader/x-vertex">#version 300 es
+void main(){
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+</script>
+<script id="fs" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+precision highp int;
+uniform vec2 uRes;
+uniform float uTime, uTanFov, uBeta, uCollapse, uExposure;
+uniform mat3 uCamRot;
+/* bodies: 0 Sun 1 Mercury 2 Venus 3 Earth 4 Moon 5 Mars 6 Jupiter 7 Saturn 8 Uranus 9 Neptune */
+uniform vec4 uBody[10];   // xyz: unit direction camera -> centre (world); w: distance in body radii (0 = off)
+uniform float uRad[10];   // radius, km
+uniform vec3 uPt[10];     // flux when the body is smaller than a pixel
+uniform vec3 uSunB[10];   // unit direction body -> Sun
+uniform float uIrr[10];   // sunlight at the body (1 AU = 20)
+uniform mat3 uBRot[10];   // world -> body map frame
+uniform float uBodiesOn, uEarthNear, uDetailOn;
+uniform vec3 uSatPole;
+uniform mat3 uSkyMat;     // world -> Gaia map frame
+uniform float uTexW, uSkyGain, uGalGain, uStarGain;
+uniform vec3 uGalCam;     // camera in the galaxy model, kpc (Galactic centre at origin)
+uniform mat3 uGalRot;     // world -> galaxy model
+uniform float uBHOn, uDiskVis;
+uniform vec3 uBHCam;      // camera in the hole's frame, Schwarzschild radii
+uniform mat3 uBHRot;      // hole frame -> world
+uniform int uSteps;
+uniform sampler2D uDay, uNight, uSky, uDetail, uMoon, uMars, uJup, uSat;
+out vec4 outColor;
+const float PI = 3.14159265359;
+
+float hash(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float vnoise(vec3 x){
+  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float fbmN(vec3 p, int n){ float s = 0.0, a = 0.5; for (int i = 0; i < 12; i++){ if (i >= n) break; s += a * vnoise(p); p = mat3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64) * p * 2.02 + vec3(1.7, 9.2, 3.1); a *= 0.5; } return s; }   // rotated octaves: no grid blocks
+float fbm4(vec3 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++){ s += a * vnoise(p); p = p * 2.03 + vec3(5.1, 1.3, 7.7); a *= 0.5; } return s; }
+
+vec2 equiUV(vec3 d){ return vec2(atan(-d.z, d.x) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI); }
+vec3 texEqui(sampler2D t, vec2 uv){
+  vec2 uv2 = vec2(fract(uv.x + 0.5) - 0.5, uv.y);
+  vec2 dx = dFdx(uv), dy = dFdy(uv), dx2 = dFdx(uv2), dy2 = dFdy(uv2);
+  if (dot(dx2, dx2) + dot(dy2, dy2) < dot(dx, dx) + dot(dy, dy)) { dx = dx2; dy = dy2; }
+  return textureGrad(t, uv, dx, dy).rgb;
+}
+// map lookup with an analytic mip level (safe inside per-pixel branches): fp = pixel footprint in body radii
+vec3 texL(sampler2D t, vec2 uv, float texW, float fp){ return textureLod(t, uv, log2(max(fp * texW / 6.2832, 1.0))).rgb; }
+vec3 lin(vec3 c){ return pow(c, vec3(2.2)); }
+vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+vec2 sph(vec3 ro, vec3 rd, float r){ float b = dot(ro, rd), c = dot(ro, ro) - r * r, h = b * b - c; if (h < 0.0) return vec2(1e9, -1e9); h = sqrt(h); return vec2(-b - h, -b + h); }
+bool blocked(vec3 ro, vec3 rd, float r){ float x = sph(ro, rd, r).x; return x > 0.0 && x < 1e8; }   // a miss returns 1e9
+
+vec3 aberrate(vec3 d, float beta, out float D){
+  float g = 1.0 / sqrt(1.0 - beta * beta);
+  D = 1.0 / (g * (1.0 - beta * d.z));
+  if (beta < 1e-4) return d;
+  float cr = (d.z - beta) / (1.0 - beta * d.z);
+  float s = length(d.xy), sr = sqrt(max(1.0 - cr * cr, 0.0));
+  return vec3(s > 1e-6 ? d.xy / s * sr : vec2(0.0), cr);
+}
+
+/* ---------------- stars and the galaxy ---------------- */
+vec3 starLayer(vec3 d, float cells, float keep, float gain){
+  vec3 p = d * cells, i = floor(p), f = fract(p) - 0.5;
+  float px = max(length(fwidth(p)), 1e-4);
+  float h = hash(i);
+  if (h < keep) return vec3(0.0);
+  vec3 o = (vec3(hash(i + 1.3), hash(i + 2.7), hash(i + 5.1)) - 0.5) * 0.7;
+  float r = length(f - o) / max(px * 0.75, 0.03);
+  float s = exp(-r * r * 1.6) * (h - keep) / (1.0 - keep) * gain;
+  return vec3(s) * mix(vec3(1.0, 0.82, 0.66), vec3(0.72, 0.84, 1.0), fract(h * 91.0));
+}
+vec3 starSpark(vec3 d){ return starLayer(d, 260.0, 0.993, 1.2) + starLayer(d, 900.0, 0.985, 0.35); }
+
+// Milky Way model (kpc): exponential thin + thick disk, 2+2 log-spiral arms (pitch 12°), 27° bar, bulge,
+// nuclear star cluster, and a dust layer that reddens and blocks light (~1.6 mag/kpc near the Sun).
+vec3 galaxyModel(vec3 o, vec3 d){
+  float t0 = 0.0, t1 = 60.0;
+  if (abs(d.z) > 1e-5) {
+    float ta = (3.0 - o.z) / d.z, tb = (-3.0 - o.z) / d.z;
+    t0 = max(min(ta, tb), 0.0); t1 = min(max(ta, tb), 60.0);
+  } else if (abs(o.z) > 3.0) return vec3(0.0);
+  if (t1 <= t0) return vec3(0.0);
+  vec3 L = vec3(0.0), T = vec3(1.0);
+  float prev = t0;
+  for (int i = 0; i < 36; i++) {
+    float f = (float(i) + 1.0) / 36.0;
+    float t = t0 + (t1 - t0) * f * f, dt = t - prev;
+    vec3 p = o + d * (prev + dt * 0.5); prev = t;
+    float R = length(p.xy), az = abs(p.z);
+    float disk = exp(-R / 2.6 - az / 0.30);
+    float thick = 0.15 * exp(-R / 3.6 - az / 0.9);
+    float th = atan(p.y, p.x), lr = log(max(R, 0.25)) / 0.2126;
+    float arm = 0.5 + 0.5 * cos(2.0 * (lr - th));
+    float arm2 = 0.5 + 0.5 * cos(2.0 * (lr - th) + 1.5708);
+    float arms = pow(arm, 6.0) + 0.5 * pow(arm2, 8.0);
+    vec2 q = mat2(0.891, 0.454, -0.454, 0.891) * p.xy;
+    float bar = exp(-sqrt(pow(q.x / 1.7, 2.0) + pow(q.y / 0.6, 2.0) + pow(p.z / 0.42, 2.0)) * 2.2);
+    float bul = exp(-length(vec3(p.xy, p.z * 1.6)) / 0.35);
+    float nsc = 8.0 * exp(-length(p) / 0.01);
+    float knots = step(0.62, vnoise(p * 7.0));
+    vec3 em = vec3(1.0, 0.78, 0.55) * (bar * 4.0 + bul * 6.0 + nsc + 0.8 * (disk + thick))
+            + vec3(0.55, 0.70, 1.0) * disk * arms * 2.2
+            + vec3(1.0, 0.40, 0.55) * disk * pow(arm, 14.0) * knots * 1.5;
+    float dn = vnoise(p * 5.0) * 0.6 + vnoise(p * 13.0) * 0.4;
+    float dust = 1.1 * exp(-R / 3.2 - az / 0.10) * (0.35 + 1.3 * pow(arm, 3.0)) * (0.35 + 1.3 * dn) * (1.0 - exp(-R / 0.25));
+    L += T * em * dt;
+    T *= exp(-vec3(0.75, 1.0, 1.35) * dust * 18.0 * dt);
+  }
+  return L;
+}
+
+vec3 skyColor(vec3 d){
+  vec3 c = vec3(0.0);
+  if (uTexW > 0.001) c += uTexW * lin(texEqui(uSky, equiUV(uSkyMat * d))) * uSkyGain;
+  if (uTexW < 0.999) c += (1.0 - uTexW) * galaxyModel(uGalCam, uGalRot * d) * uGalGain;
+  return c + starSpark(d) * uStarGain;
+}
+
+/* ---------------- Sagittarius A* ---------------- */
+vec3 diskColor(float t){
+  vec3 c1 = vec3(0.50, 0.10, 0.02), c2 = vec3(1.0, 0.42, 0.10), c3 = vec3(1.0, 0.80, 0.52), c4 = vec3(1.0, 0.97, 0.93);
+  return t < 0.33 ? mix(c1, c2, t / 0.33) : t < 0.66 ? mix(c2, c3, (t - 0.33) / 0.33) : mix(c3, c4, (t - 0.66) / 0.34);
+}
+// Schwarzschild photon paths (Schwarzschild radius = 1): Newtonian form with -3/2 h^2 r / |r|^5, leapfrog.
+vec3 traceBH(vec3 pos, vec3 vel, inout vec3 acc, inout float trans, out float absorbed){
+  absorbed = 0.0;
+  const float R0 = 42.0;
+  if (length(pos) > R0) {
+    float b = dot(pos, vel), c = dot(pos, pos) - R0 * R0, disc = b * b - c;
+    if (disc < 0.0 || b > 0.0) {
+      vec3 perp = pos - dot(pos, vel) * vel; float imp = max(length(perp), 1e-3);
+      return normalize(vel - perp / imp * (2.0 / imp));
+    }
+    pos += vel * (c / (-b + sqrt(disc)));
+  }
+  vec3 L = cross(pos, vel); float h2 = dot(L, L);
+  for (int i = 0; i < 320; i++) {
+    if (i >= uSteps) break;
+    float r = length(pos);
+    float dt = clamp(0.07 * r, 0.02, 2.0);
+    vec3 vh = vel - 1.5 * h2 * pos / pow(r, 5.0) * dt * 0.5;
+    vec3 np = pos + vh * dt;
+    float nr = length(np);
+    vel = vh - 1.5 * h2 * np / pow(nr, 5.0) * dt * 0.5;
+    if (pos.y * np.y < 0.0) {
+      vec3 hp = mix(pos, np, pos.y / (pos.y - np.y));
+      float rr = length(hp.xz);
+      if (rr > 2.6 && rr < 16.0) {
+        float ang = atan(hp.z, hp.x) + uTime * 1.6 / (rr * sqrt(rr));
+        vec3 q = vec3(cos(ang) * 5.0, sin(ang) * 5.0, rr * 2.0);
+        float n1 = fbm4(q * 1.6 + vec3(0.0, 0.0, uTime * 0.03));
+        float n2 = vnoise(vec3(rr * 7.0, cos(ang) * 1.5, sin(ang) * 1.5));
+        float n3 = vnoise(vec3(rr * 46.0, cos(ang) * 2.5, sin(ang) * 2.5)) * 0.6 + vnoise(vec3(rr * 80.0, cos(ang) * 4.0, sin(ang) * 4.0)) * 0.4;
+        float tprof = pow(2.6 / rr, 0.75) * pow(max(1.0 - sqrt(2.6 / rr), 0.0), 0.25) * 2.2;
+        float dens = smoothstep(2.6, 3.5, rr) * (1.0 - smoothstep(8.0, 15.0, rr)) * smoothstep(0.25, 0.75, 0.2 + 0.9 * n1 + 0.35 * n2) * (0.55 + 0.75 * n3);
+        vec3 u = normalize(vec3(-hp.z, 0.0, hp.x));
+        float v = min(sqrt(0.5 / max(rr - 1.0, 0.3)), 0.72);
+        float g = sqrt(1.0 - v * v) / (1.0 + v * dot(u, normalize(vel)));
+        g *= sqrt(max(1.0 - 1.0 / rr, 0.05));
+        float temp = clamp(tprof * g * 0.85, 0.0, 1.0);
+        vec3 emit = diskColor(temp) * pow(g, 3.0) * tprof * 1.3;
+        float alpha = clamp(dens, 0.0, 1.0) * 0.9 * uDiskVis;
+        acc += trans * alpha * emit;
+        trans *= 1.0 - alpha;
+      }
+    }
+    pos = np;
+    if (nr < 1.0) { absorbed = 1.0; return normalize(vel); }
+    if (nr > R0 * 1.02 && dot(pos, vel) > 0.0) break;
+    if (trans < 0.01) break;
+  }
+  return normalize(vel);
+}
+
+/* ---------------- Earth's atmosphere (Earth radius = 1) ---------------- */
+const float RT = 1.0 + 100.0 / 6371.0;
+const float HR = 8.0 / 6371.0, HM = 1.2 / 6371.0;
+const vec3 BR = vec3(5.802, 13.558, 33.1) * 6.371;      // Rayleigh scattering per Earth radius
+const float BMS = 3.996 * 6.371, BME = 4.40 * 6.371;     // Mie scattering / extinction
+const vec3 BO = vec3(0.650, 1.881, 0.085) * 6.371;       // ozone absorption (the stratosphere's blue)
+vec3 dens(vec3 p){ float h = length(p) - 1.0; return vec3(exp(-h / HR), exp(-h / HM), max(0.0, 1.0 - abs(h - 25.0 / 6371.0) / (15.0 / 6371.0))); }
+vec3 sunTrans(vec3 p, vec3 s){
+  if (blocked(p, s, 0.9995)) return vec3(0.0);
+  float t1 = sph(p, s, RT).y, ds = t1 / 6.0;
+  vec3 od = vec3(0.0);
+  for (int i = 0; i < 6; i++) od += dens(p + s * ds * (float(i) + 0.5)) * ds;
+  return exp(-(BR * od.x + BME * od.y + BO * od.z));
+}
+vec3 scatter(vec3 ro, vec3 rd, float t0, float t1, vec3 s, float irr, bool inside, out vec3 T){
+  vec3 sumR = vec3(0.0), sumM = vec3(0.0), od = vec3(0.0);
+  float prev = t0;
+  for (int i = 0; i < 14; i++) {
+    float f = (float(i) + 1.0) / 14.0;
+    float t = t0 + (t1 - t0) * (inside ? f * f : 1.0 - (1.0 - f) * (1.0 - f));
+    float dt = t - prev;
+    vec3 p = ro + rd * (prev + dt * 0.5); prev = t;
+    vec3 d = dens(p);
+    vec3 odh = od + d * dt * 0.5; od += d * dt;
+    vec3 att = exp(-(BR * odh.x + BME * odh.y + BO * odh.z)) * sunTrans(p, s);
+    sumR += d.x * dt * att; sumM += d.y * dt * att;
+  }
+  T = exp(-(BR * od.x + BME * od.y + BO * od.z));
+  float mu = dot(rd, s), g = 0.76;
+  float pR = 0.0597 * (1.0 + mu * mu);
+  float pM = 0.1194 * (1.0 - g * g) * (1.0 + mu * mu) / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
+  return irr * (sumR * BR * pR + sumM * BMS * pM);
+}
+float cloudDens(vec3 nt, float fp){
+  vec3 w = nt * 3.0 + 0.35 * vec3(fbm4(nt * 4.0), fbm4(nt * 4.0 + 7.3), fbm4(nt * 4.0 + 3.1));   // domain warp: swirls, not cells
+  float cov = fbm4(w + vec3(0.0, 0.0, uTime * 0.002));
+  int oct = int(clamp(log2(1.0 / (fp * 16.0)) + 1.0, 4.0, 12.0));
+  float det = fbmN(w * 5.0 + vec3(1.3, 0.0, uTime * 0.004), oct);
+  return smoothstep(0.56, 0.74, det * 0.85 + cov * 0.5 - 0.08);
+}
+vec3 earthSurface(vec3 n, vec3 rd, float fp, vec3 s, float irr){
+  vec3 nt = uBRot[3] * n; vec2 uv = equiUV(nt);
+  vec3 day = texL(uDay, uv, 8192.0, fp);
+  if (uDetailOn > 0.5) {
+    vec2 tuv = (uv - vec2(0.625, 0.25)) / vec2(0.2222083, 0.3333333);
+    vec2 e = min(tuv, 1.0 - tuv);
+    float w = smoothstep(0.0, 0.04, min(e.x, e.y));
+    if (w > 0.0) day = mix(day, texL(uDetail, clamp(tuv, 0.0, 1.0), 24000.0, fp), w);
+  }
+  vec3 night = texL(uNight, uv, 8192.0, fp);
+  vec3 alb = lin(day);
+  float ocean = smoothstep(0.015, 0.07, day.b - max(day.r, day.g));
+  alb = mix(alb, vec3(0.004, 0.017, 0.042), ocean);
+  float ndl = dot(n, s);
+  vec3 Ts = sunTrans(n * 1.00002, s);
+  vec3 H = normalize(s - rd);
+  vec3 L = alb * irr * Ts * max(ndl, 0.0) / PI;
+  L += irr * Ts * pow(max(dot(n, H), 0.0), 240.0) * ocean * 0.9 * step(0.0, ndl);
+  L += alb * irr * 0.012 * clamp(ndl + 0.25, 0.0, 1.0);                       // skylight
+  float lights = pow(max(night.r * 0.7 + night.g * 0.5 - night.b * 0.62, 0.0), 1.3);
+  L += vec3(1.0, 0.68, 0.32) * lights * 0.9 * (1.0 - smoothstep(-0.12, 0.12, ndl));
+  return L;
+}
+vec3 cloudShade(vec3 p, vec3 n, vec3 rd, vec3 s, float irr, bool below){
+  vec3 Ts = sunTrans(p, s);
+  float mu = dot(rd, s), g = 0.55;
+  float ph = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5) / (4.0 * PI);
+  float ndl = dot(n, s);
+  vec3 lit = below ? Ts * (0.10 + 1.6 * ph) * smoothstep(-0.1, 0.2, ndl) : Ts * (0.06 + 0.94 * max(ndl, 0.0));
+  return 0.8 * irr * lit / PI + vec3(0.35, 0.5, 0.8) * irr * 0.01;
+}
+
+/* ---------------- Sun, planets, rings ---------------- */
+float ringOp(float r){   // Saturn ring optical depth by radius (planet radii), real boundaries
+  if (r < 1.11 || r > 2.34) return 0.0;
+  float o = 0.0;
+  if (r < 1.239) o = 0.02;                                         // D ring
+  else if (r < 1.527) o = 0.10 + 0.05 * vnoise(vec3(r * 140.0));   // C ring
+  else if (r < 1.951) o = 0.70 + 0.25 * vnoise(vec3(r * 90.0));    // B ring
+  else if (r < 2.025) o = 0.04;                                    // Cassini Division
+  else if (r < 2.267) o = (abs(r - 2.214) < 0.0028 ? 0.02 : 0.50 + 0.12 * vnoise(vec3(r * 120.0))); // A ring + Encke gap
+  else if (abs(r - 2.326) < 0.004) o = 0.35;                       // F ring
+  return o;
+}
+vec3 ringCol(float r){ return r < 1.527 ? vec3(0.55, 0.50, 0.45) : r < 1.951 ? vec3(0.86, 0.78, 0.64) : vec3(0.78, 0.74, 0.68); }
+
+vec3 sunDisk(vec3 n, float mu){
+  vec3 nt = uBRot[0] * n;
+  float gr = fbmN(nt * 30.0 + vec3(0.0, uTime * 0.01, 0.0), 6);
+  float spots = smoothstep(0.70, 0.76, fbm4(nt * 6.0 + 11.0)) * (1.0 - smoothstep(0.25, 0.5, abs(nt.y)));
+  vec3 limb = vec3(1.0) - vec3(0.42, 0.56, 0.76) * (1.0 - mu);
+  return 2.94e5 * vec3(1.0, 0.95, 0.88) * limb * (0.78 + 0.36 * gr) * (1.0 - 0.8 * spots);
+}
+
+vec3 shadeBody(int i, vec3 n, vec3 pLoc, vec3 rd, float fp){
+  vec3 nt = uBRot[i] * n; vec2 uv = equiUV(nt);
+  vec3 alb;
+  if (i == 3) alb = lin(texL(uDay, uv, 8192.0, fp));
+  else if (i == 4) alb = lin(texL(uMoon, uv, 8192.0, fp)) * 0.55;
+  else if (i == 5) alb = lin(texL(uMars, uv, 8192.0, fp));
+  else if (i == 6) alb = lin(texL(uJup, uv, 4096.0, fp));
+  else if (i == 7) alb = lin(texL(uSat, uv, 4096.0, fp));
+  else if (i == 1) alb = vec3(0.13, 0.12, 0.11) * (0.7 + 0.6 * fbm4(nt * 9.0));
+  else if (i == 2) alb = vec3(0.86, 0.78, 0.58) * (0.92 + 0.08 * fbm4(vec3(nt.x * 3.0, nt.y * 14.0, nt.z * 3.0)));
+  else if (i == 8) alb = vec3(0.50, 0.74, 0.80) * (0.97 + 0.03 * sin(nt.y * 40.0));
+  else alb = vec3(0.20, 0.33, 0.80) * (0.86 + 0.14 * fbm4(vec3(nt.x * 2.0, nt.y * 18.0, nt.z * 2.0)));
+  vec3 s = uSunB[i];
+  float ndl = dot(n, s), ndv = max(dot(n, -rd), 0.0);
+  float sh;
+  if (i == 1 || i == 4) sh = 2.0 * max(ndl, 0.0) / (max(ndl, 0.0) + ndv + 1e-3);       // airless: Lommel–Seeliger
+  else if (i >= 6 || i == 2) sh = pow(max(ndl, 0.0), 1.1) * pow(ndv, 0.1);              // cloud decks: limb darkening
+  else sh = max(ndl, 0.0);
+  if (i == 7) {   // ring shadow on the planet
+    float dn = dot(s, uSatPole);
+    if (abs(dn) > 1e-4) { float tR = -dot(pLoc, uSatPole) / dn; if (tR > 0.0) sh *= 1.0 - 0.85 * ringOp(length(pLoc + s * tR)); }
+  }
+  vec3 L = alb * uIrr[i] * sh / PI;
+  if (i == 3) {
+    vec3 night = texL(uNight, uv, 8192.0, fp);
+    L += vec3(1.0, 0.68, 0.32) * pow(max(night.r * 0.7 + night.g * 0.5 - night.b * 0.62, 0.0), 1.3) * 0.9 * (1.0 - smoothstep(-0.12, 0.12, ndl));
+    L += vec3(0.25, 0.45, 1.0) * pow(1.0 - ndv, 3.0) * max(ndl + 0.2, 0.0) * uIrr[3] * 0.03;
+  }
+  return L;
+}
+
+void main(){
+  vec2 p = (gl_FragCoord.xy * 2.0 - uRes) / uRes.y;
+  float sw = uCollapse * uCollapse * 7.0 * (1.0 - smoothstep(0.0, 1.6, length(p)));
+  p = mat2(cos(sw), -sin(sw), sin(sw), cos(sw)) * p * (1.0 + uCollapse * 0.6);
+  vec3 dl = normalize(vec3(p * uTanFov, 1.0));
+  float D;
+  vec3 rd = normalize(uCamRot * aberrate(dl, uBeta, D));
+  float pa = 2.0 * uTanFov / uRes.y;
+
+  /* sky, bent by the hole when it is close */
+  vec3 acc = vec3(0.0); float trans = 1.0, absorbed = 0.0;
+  vec3 dirSky = rd;
+  if (uBHOn > 0.5) dirSky = uBHRot * traceBH(uBHCam, transpose(uBHRot) * rd, acc, trans, absorbed);
+  vec3 col = skyColor(dirSky);
+  col *= vec3(pow(D, -0.6), 1.0, pow(D, 0.9)) * clamp(D * D, 0.2, 6.0);
+  col = col * (1.0 - absorbed) * trans + acc;
+
+  /* Sun and planets, at true size and distance */
+  float tBest = 1e30;
+  if (uBodiesOn > 0.5) {
+    int hi = -1; float edge = 0.0;
+    float sig = 0.6 * pa;
+    for (int i = 0; i < 10; i++) {
+      vec4 B = uBody[i];
+      if (B.w <= 0.0) continue;
+      if (i == 3 && uEarthNear > 0.5) continue;
+      float cosT = dot(rd, B.xyz);
+      if (cosT <= 0.0) continue;
+      float sinT = length(cross(rd, B.xyz));
+      float ang = atan(sinT, cosT);
+      float alpha = asin(min(1.0 / B.w, 1.0));
+      if (alpha < pa * 0.6) {
+        col += uPt[i] * exp(-ang * ang / (2.0 * sig * sig)) / (6.2832 * sig * sig);
+        if (i == 0) col += uPt[0] * 4e-4 / (ang * ang + 4.0 * pa * pa);
+        continue;
+      }
+      if (i == 0) {   // corona and streamers, strongly exaggerated against the disk (~1e-6 in reality)
+        float rho = ang / alpha;
+        if (rho > 1.0) {
+          vec3 side = normalize(rd - B.xyz * cosT);
+          float st = 0.55 + 0.9 * vnoise(vec3(side * 5.0 + rho * 0.15));
+          col += vec3(1.0, 0.9, 0.78) * (0.35 / uExposure) * pow(rho, -3.0) * st * (1.0 - uEarthNear);   // shown at fixed visual strength; drowned by sky inside the atmosphere
+        }
+      }
+      float h = B.w * sinT, pxR = pa * B.w;
+      if (h < 1.0 + pxR) {
+        float tt = (B.w * cosT - sqrt(max(1.0 - h * h, 0.0))) * uRad[i];
+        if (tt < tBest) { tBest = tt; hi = i; edge = clamp((1.0 + 0.5 * pxR - h) / pxR, 0.0, 1.0); }
+      }
+    }
+    if (hi >= 0) {
+      vec4 B = uBody[hi];
+      float hh = min(B.w * length(cross(rd, B.xyz)), 0.99999);
+      float tt = B.w * dot(rd, B.xyz) - sqrt(1.0 - hh * hh);
+      vec3 pLoc = rd * tt - B.xyz * B.w;
+      vec3 n = normalize(pLoc);
+      float fp = pa * tt / max(dot(n, -rd), 0.12);
+      vec3 bc = hi == 0 ? sunDisk(n, max(dot(n, -rd), 0.0)) : shadeBody(hi, n, pLoc, rd, fp);
+      col = mix(col, bc, edge);
+    }
+    /* Saturn's rings */
+    vec4 S = uBody[7];
+    if (S.w > 0.0 && S.w < 6000.0) {
+      vec3 o = -S.xyz * S.w;
+      float den = dot(rd, uSatPole);
+      if (abs(den) > 1e-6) {
+        float tR = -dot(o, uSatPole) / den;
+        if (tR > 0.0) {
+          vec3 q = o + rd * tR;
+          float r = length(q), op = ringOp(r);
+          float tKm = tR * uRad[7];
+          if (op > 0.0 && (hi != 7 || tKm < tBest)) {
+            float sd = dot(uSunB[7], uSatPole);
+            bool front = sign(dot(o, uSatPole)) == sign(sd);
+            float lit = front ? 0.3 + 0.7 * abs(sd) * 3.0 : 0.35 * (1.0 - op);
+            if (blocked(q, uSunB[7], 1.0)) lit *= 0.04;            // the planet's shadow across the rings
+            vec3 rc = ringCol(r) * uIrr[7] * min(lit, 1.0) / PI * 0.8;
+            col = mix(col, rc, clamp(op * 1.1, 0.0, 1.0));
+            if (op > 0.3) tBest = min(tBest, tKm);
+          }
+        }
+      }
+    }
+  }
+
+  /* Earth with real single-scattering atmosphere and clouds */
+  if (uEarthNear > 0.5) {
+    vec4 E = uBody[3];
+    vec3 ro = -E.xyz * E.w, s = uSunB[3];
+    float irr = uIrr[3];
+    vec2 ta = sph(ro, rd, RT);
+    if (ta.y > 0.0 && max(ta.x, 0.0) * 6371.0 < tBest) {
+      float t0 = max(ta.x, 0.0), tEnd = ta.y;
+      vec2 tg = sph(ro, rd, 1.0);
+      bool hitG = tg.x > 0.0;
+      if (hitG) tEnd = tg.x;
+      bool inside = length(ro) < RT;
+      vec3 Lbg = col;
+      if (hitG) { vec3 n = normalize(ro + rd * tg.x); Lbg = earthSurface(n, rd, pa * tg.x / max(dot(n, -rd), 0.08), s, irr); }
+      float rc = 1.0 + 2.5 / 6371.0, camR = length(ro);
+      vec2 tcs = sph(ro, rd, rc);
+      float tc = camR < rc ? tcs.y : tcs.x;
+      float ca = 0.0; vec3 cc = vec3(0.0);
+      if (tcs.y > 0.0 && tc > 0.0 && tc < tEnd) {
+        vec3 pc = ro + rd * tc, nc = normalize(pc);
+        ca = cloudDens(uBRot[3] * nc, max(pa * tc, 1e-8));
+        if (ca > 0.003) cc = cloudShade(pc, nc, rd, s, irr, camR < rc);
+      }
+      vec3 T1, T2;
+      if (ca > 0.003) {
+        vec3 S1 = scatter(ro, rd, t0, tc, s, irr, inside, T1);
+        vec3 S2 = scatter(ro, rd, tc, tEnd, s, irr, inside, T2);
+        col = S1 + T1 * (ca * cc + (1.0 - ca) * (S2 + T2 * Lbg));
+      } else {
+        col = scatter(ro, rd, t0, tEnd, s, irr, inside, T1) + T1 * Lbg;
+      }
+    }
+  }
+
+  col = aces(col * uExposure);
+  col = pow(col, vec3(1.0 / 2.2));
+  vec2 q = gl_FragCoord.xy / uRes;
+  col *= 0.62 + 0.38 * pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.2);
+  col += (hash(vec3(gl_FragCoord.xy, fract(uTime) * 61.0)) - 0.5) / 255.0;   // dither: no banding in the sky gradients
+  outColor = vec4(col, 1.0);
+}
+</script>
+
+<script>
+(function(){
+  'use strict';
+  var $ = function(id){ return document.getElementById(id); };
+  var html = document.documentElement, body = document.body;
+  var canvas = $('gl'), hud = $('hud');
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  var gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+  if (!gl) { $('nogl').hidden = false; return; }
+  function compile(type, src){
+    var s = gl.createShader(type); gl.shaderSource(s, src.trim()); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+  var prog = gl.createProgram();
+  try {
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, $('vs').textContent));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, $('fs').textContent));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  } catch (e) {
+    console.error(e); $('nogl').hidden = false; $('nogl').firstChild.textContent = 'Shader failed to compile on this GPU.'; return;
+  }
+  gl.useProgram(prog);
+  gl.bindVertexArray(gl.createVertexArray());
+  var U = {};
+  ['uRes','uTime','uTanFov','uBeta','uCollapse','uExposure','uCamRot','uBody','uRad','uPt','uSunB','uIrr','uBRot','uBodiesOn','uEarthNear',
+   'uDetailOn','uSatPole','uSkyMat','uTexW','uSkyGain','uGalGain','uStarGain','uGalCam','uGalRot','uBHOn','uDiskVis','uBHCam','uBHRot','uSteps',
+   'uDay','uNight','uSky','uDetail','uMoon','uMars','uJup','uSat'].forEach(function(n){ U[n] = gl.getUniformLocation(prog, n); });
+  ['uDay','uNight','uSky','uDetail','uMoon','uMars','uJup','uSat'].forEach(function(n, i){ gl.uniform1i(U[n], i); });
+
+  /* ---------- imagery: small set first, then full resolution in flight order ---------- */
+  var aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+  var texs = [], level = [], loaded = 0, want = 0, detailOn = 0;
+  function blank(unit){
+    var t = texs[unit] = gl.createTexture(); level[unit] = -1;
+    gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([40, 40, 40, 255]));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  }
+  for (var u0 = 0; u0 < 8; u0++) blank(u0);
+  var queue = [];
+  function upload(unit, img, lvl, clampS){
+    if (lvl <= level[unit]) return;
+    level[unit] = lvl;
+    gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, texs[unit]);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, clampS ? gl.CLAMP_TO_EDGE : gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(16, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+  }
+  function load(unit, url, lvl, clampS, done){ want++; queue.push([unit, url, lvl, clampS, done]); }
+  function pump(){
+    var j = queue.shift(); if (!j) return;
+    var img = new Image(); img.decoding = 'async';
+    img.onload = function(){ upload(j[0], img, j[2], j[3]); loaded++; if (j[4]) j[4](); pump(); };
+    img.onerror = function(){ loaded++; pump(); };
+    img.src = j[1];
+  }
+  // shortcut: phones and small GPUs stay on the 4K Earth/sky (three 8K maps need ~500 MB of GPU memory)
+  var hiTier = gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 8192 && Math.min(screen.width, screen.height) >= 700;
+  load(0, 'assets/earth_day.jpg', 0); load(1, 'assets/earth_night.jpg', 0); load(2, 'assets/sky_gaia_4k.jpg', 0);
+  if (hiTier) { load(3, 'assets/earth_india.jpg', 1, true, function(){ detailOn = 1; }); load(0, 'assets/earth_day_8k.jpg', 1); load(1, 'assets/earth_night_8k.jpg', 1); }
+  load(4, 'assets/moon.jpg', 1); load(5, 'assets/mars.jpg', 1); load(6, 'assets/jupiter.jpg', 1); load(7, 'assets/saturn.jpg', 1);
+  if (hiTier) load(2, 'assets/sky_gaia_8k.jpg', 1);
+  pump(); pump();   // two downloads in flight
+
+  /* ---------- vectors (float64 on the CPU; the GPU only sees camera-relative values) ---------- */
+  function add(a, b){ return [a[0]+b[0], a[1]+b[1], a[2]+b[2]]; }
+  function sub(a, b){ return [a[0]-b[0], a[1]-b[1], a[2]-b[2]]; }
+  function mul(a, s){ return [a[0]*s, a[1]*s, a[2]*s]; }
+  function dot(a, b){ return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; }
+  function cross(a, b){ return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+  function len(a){ return Math.hypot(a[0], a[1], a[2]); }
+  function norm(a){ var l = len(a) || 1; return [a[0]/l, a[1]/l, a[2]/l]; }
+  function vlerp(a, b, t){ return [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t]; }
+  function lerp(a, b, t){ return a + (b - a) * t; }
+  function logLerp(a, b, t){ return Math.exp(lerp(Math.log(a), Math.log(b), t)); }
+  function clamp(x, a, b){ return Math.min(Math.max(x, a), b); }
+  function ease(t){ return t * t * t * (t * (t * 6 - 15) + 10); }
+  function smooth(a, b, x){ var t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+  function rotAbout(v, axis, ang){ var c = Math.cos(ang), s = Math.sin(ang); return add(add(mul(v, c), mul(cross(axis, v), s)), mul(axis, dot(axis, v) * (1 - c))); }
+  function slerpDir(a, b, t, upv){
+    var d = clamp(dot(a, b), -1, 1);
+    if (d > 0.99999) return norm(vlerp(a, b, t));
+    var ax = cross(a, b);
+    if (len(ax) < 1e-6) ax = cross(a, upv);
+    return norm(rotAbout(a, norm(ax), Math.acos(d) * t));
+  }
+  function rowsMat(ex, ey, ez){ return [ex[0], ey[0], ez[0], ex[1], ey[1], ez[1], ex[2], ey[2], ez[2]]; }   // world -> (ex,ey,ez) frame
+  function colsMat(c0, c1, c2){ return [c0[0], c0[1], c0[2], c1[0], c1[1], c1[2], c2[0], c2[1], c2[2]]; }
+
+  /* ---------- real constants ---------- */
+  var D2R = Math.PI / 180, AU = 149597870.7, LY = 9.4607304725808e12, KPC = 3.0856775814913673e16, C = 299792.458, G0 = 0.00980665;
+  var GM_BH = 4.297e6 * 1.32712440018e11, RS = 2 * GM_BH / (C * C);        // Sgr A*: 4.3 million suns, Rs = 12.7 million km
+  var EPS = 23.4392911 * D2R, cE = Math.cos(EPS), sE = Math.sin(EPS);
+  // world frame = J2000 equatorial with y toward the celestial pole (matches the Earth map's axis)
+  function eqW(x, y, z){ return [x, z, -y]; }
+  function radecW(ra, dec){ ra *= D2R; dec *= D2R; return eqW(Math.cos(dec) * Math.cos(ra), Math.cos(dec) * Math.sin(ra), Math.sin(dec)); }
+  function eclW(lon, lat){ lon *= D2R; lat *= D2R; var x = Math.cos(lat) * Math.cos(lon), y = Math.cos(lat) * Math.sin(lon), z = Math.sin(lat); return eqW(x, y * cE - z * sE, y * sE + z * cE); }
+  var eN = eclW(0, 90);
+  var Xg = radecW(266.40499, -28.93617);                 // toward Sgr A*
+  var NGP = radecW(192.85948, 27.12825);
+  var Zg = norm(sub(NGP, mul(Xg, dot(NGP, Xg)))), Yg = cross(Zg, Xg);
+  var GCW = add(mul(Xg, 8.178 * KPC), mul(Zg, -0.0208 * KPC));   // GRAVITY 2019 distance; Sun 20.8 pc above the plane
+  function modelToW(m){ return add(GCW, add(add(mul(Xg, m[0] * KPC), mul(Yg, m[1] * KPC)), mul(Zg, m[2] * KPC))); }
+  function wToModel(w){ var d = mul(sub(w, GCW), 1 / KPC); return [dot(d, Xg), dot(d, Yg), dot(d, Zg)]; }
+  // hole frame: y = galactic north (disk normal), +z = toward the Sun
+  function bhToW(l){ return add(GCW, mul(add(add(mul(Yg, -l[0]), mul(Zg, l[1])), mul(Xg, -l[2])), RS)); }
+  function wToBh(w){ var d = mul(sub(w, GCW), 1 / RS); return [-dot(d, Yg), dot(d, Zg), -dot(d, Xg)]; }
+
+  /* ---------- launch: 11 Dec 2026, Bengaluru, first minute the Sun is 14° up ---------- */
+  var LAT = 12.9716 * D2R, LON = 77.5946 * D2R;
+  var texB = [Math.cos(LAT) * Math.cos(LON), Math.sin(LAT), -Math.cos(LAT) * Math.sin(LON)];
+  function ry(v, a){ var c = Math.cos(a), s = Math.sin(a); return [c * v[0] + s * v[2], v[1], -s * v[0] + c * v[2]]; }
+  var launchMs, sunW, rAU, gmst, nB;
+  for (var mi = 0; mi < 720; mi++) {
+    launchMs = Date.UTC(2026, 11, 11, 0, 0) + mi * 60000;
+    var nd = (launchMs - Date.UTC(2000, 0, 1, 12)) / 864e5;
+    var gA = (357.528 + 0.9856003 * nd) * D2R;
+    var lam = 280.460 + 0.9856474 * nd + 1.915 * Math.sin(gA) + 0.020 * Math.sin(2 * gA);
+    rAU = 1.00014 - 0.01671 * Math.cos(gA) - 0.00014 * Math.cos(2 * gA);
+    gmst = ((280.46061837 + 360.98564736629 * nd) % 360) * D2R;
+    sunW = eclW(lam, 0);
+    nB = ry(texB, gmst);
+    if (Math.asin(dot(nB, sunW)) >= 14 * D2R) break;
+  }
+  var IST = new Date(launchMs + 5.5 * 3600e3);
+  var launchLabel = '11 DEC 2026 · ' + String(IST.getUTCHours()).padStart(2, '0') + ':' + String(IST.getUTCMinutes()).padStart(2, '0') + ' IST';
+
+  /* ---------- bodies (heliocentric, km). Distances and sizes are real; the planets are placed along our route ---------- */
+  var NAMES_B = ['SUN','MERCURY','VENUS','EARTH','MOON','MARS','JUPITER','SATURN','URANUS','NEPTUNE'];
+  var RAD = [696340, 2439.7, 6051.8, 6371, 1737.4, 3389.5, 69911, 58232, 25362, 24622];
+  var GMB = [1.32712e11, 22032, 324859, 398600, 4903, 42828, 1.26687e8, 3.7931e7, 5.794e6, 6.8365e6];
+  var ALB = [[1,1,1],[0.12,0.11,0.10],[0.75,0.68,0.50],[0.30,0.33,0.40],[0.12,0.12,0.12],[0.25,0.15,0.09],[0.52,0.46,0.38],[0.50,0.45,0.33],[0.50,0.74,0.80],[0.20,0.33,0.80]];
+  var R_E = 6371;
+  var E0 = mul(sunW, -rAU * AU);
+  var w1 = norm(cross(sunW, eN));
+  var POS = [];
+  POS[0] = [0, 0, 0];
+  POS[3] = E0;
+  POS[4] = add(E0, mul(norm(add(mul(sunW, 0.5), mul(w1, 0.866))), 384400));
+  POS[5] = add(mul(Xg, 1.524 * AU), mul(Yg, 0.002 * AU));
+  POS[6] = add(mul(Xg, 5.204 * AU), mul(Yg, 0.004 * AU));
+  POS[7] = add(mul(Xg, 9.583 * AU), mul(Zg, 0.004 * AU));
+  POS[9] = add(mul(Xg, 30.07 * AU), mul(Zg, -0.003 * AU));
+  var SAT_POLE = norm(sub(eN, mul(Xg, 0.35)));           // tilted so sunlight falls ~24° onto the rings
+  function frameFromPole(pole, spin){
+    var ex = norm(cross(pole, Math.abs(pole[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
+    ex = rotAbout(ex, pole, spin);
+    return rowsMat(ex, pole, cross(ex, pole));
+  }
+  var BROT = [];
+  BROT[0] = frameFromPole(eclW(286.13 - 90, 90 - 7.25), 0);
+  BROT[1] = frameFromPole(eN, 0); BROT[2] = frameFromPole(eN, 0);
+  BROT[3] = rowsMat(ry([1, 0, 0], gmst), [0, 1, 0], ry([0, 0, 1], gmst));   // Earth: rotated to the launch time
+  BROT[4] = frameFromPole(norm(add(eN, mul(w1, 0.026))), 2.6);
+  BROT[5] = frameFromPole(norm(add(mul(eN, Math.cos(25.2 * D2R)), mul(Yg, Math.sin(25.2 * D2R)))), 1.2);
+  BROT[6] = frameFromPole(norm(add(mul(eN, Math.cos(3.1 * D2R)), mul(Yg, Math.sin(3.1 * D2R)))), 3.9);
+  BROT[7] = frameFromPole(SAT_POLE, 0.5);
+  BROT[8] = frameFromPole(norm(add(mul(eN, Math.cos(97.8 * D2R)), mul(Yg, Math.sin(97.8 * D2R)))), 0);
+  BROT[9] = frameFromPole(norm(add(mul(eN, Math.cos(28.3 * D2R)), mul(Yg, Math.sin(28.3 * D2R)))), 0);
+
+  /* ---------- the flight plan ---------- */
+  function ascentPose(hDisp, dr, pitchDeg){
+    var h = Math.max(hDisp - 0.87, 0.05);                 // the model sphere is sea level; Bengaluru is 920 m up
+    var north = norm(sub([0, 1, 0], mul(nB, nB[1]))), east = cross(north, nB);
+    var sunL = [dot(sunW, north), dot(sunW, east)], az = Math.atan2(sunL[1], sunL[0]) - 20 * D2R;
+    var hd = add(mul(north, Math.cos(az)), mul(east, Math.sin(az)));
+    var a = dr / R_E;
+    var up = add(mul(nB, Math.cos(a)), mul(hd, Math.sin(a)));
+    var hd2 = add(mul(nB, -Math.sin(a)), mul(hd, Math.cos(a)));
+    var pt = pitchDeg * D2R;
+    return { pos: add(E0, mul(up, R_E + h)), fwd: norm(add(mul(hd2, Math.cos(pt)), mul(up, Math.sin(pt)))), up: up };
+  }
+  function flyby(i, k, dir){ return add(POS[i], mul(norm(dir), RAD[i] * k)); }
+  function bodyCam(i, k, a, b, c){ return flyby(i, k, add(add(mul(Xg, -a), mul(Yg, b)), mul(eN, c))); }
+  var MOONCAM = (function(){
+    var M = POS[4], uE = norm(sub(E0, M)), uS = norm(mul(M, -1));
+    return add(M, mul(norm(add(add(mul(uE, -0.25), mul(uS, 0.9)), mul(eN, 0.3))), RAD[4] * 1.45));
+  })();
+  var SUNCAM = mul(norm(add(mul(sunW, -0.35), w1)), 9.86 * RAD[0]);
+  // Mercury and Venus sit just off the Moon -> Sun leg, so they slide past as the ship dives sunward
+  POS[2] = add(vlerp(MOONCAM, SUNCAM, 0.286), mul(eN, 1.0e6));
+  POS[1] = add(vlerp(MOONCAM, SUNCAM, 0.633), mul(eN, 0.6e6));
+  var SATCAM = flyby(7, 6.0, add(add(mul(Xg, -0.45), mul(Yg, 0.65)), mul(SAT_POLE, 0.5)));
+  var NEPCAM = bodyCam(9, 4.0, 0.5, 0.7, 0.2);
+  POS[8] = add(vlerp(SATCAM, NEPCAM, 0.469), mul(eN, 1.7e5));
+
+  function bh(d, inclDeg){ var i = inclDeg * D2R; return bhToW([0, Math.sin(i), Math.cos(i)].map(function(x){ return x * d; })); }
+  var A = function(h, dr, p){ var s = ascentPose(h, dr, p); s.asc = [h, dr, p]; return s; };
+  var K = [];
+  function kf(o){ K.push(o); return o; }
+  var k0 = A(0.92, 0, 7), k1 = A(12, 18, 3), k2 = A(35, 70, -4), k3 = A(100, 260, -9), k4 = A(408, 1400, -14);
+  kf({ s: k0, anc: E0, fov: 62, expo: 0.4, mode: 'dormant', name: 'LAUNCH SITE · BENGALURU', sub: '12.97°N 77.59°E · ' + launchLabel,
+       cap: '920 m above sea level, 908 hPa of air overhead. Everything you have ever known happens inside the next 100 km.' });
+  kf({ s: k1, anc: E0, fov: 62, expo: 0.42, mode: 'dormant', name: 'TROPOPAUSE · 12 KM', sub: 'MAX-Q PASSED · WEATHER BELOW',
+       cap: 'All weather lives in the troposphere: about 75% of the atmosphere’s mass is now below us. Outside, −56 °C.' });
+  kf({ s: k2, anc: E0, fov: 62, expo: 0.5, mode: 'dormant', name: 'STRATOSPHERE · 35 KM', sub: 'OZONE LAYER · SKY TURNING NAVY',
+       cap: 'Ozone peaks near 25 km and soaks up ultraviolet. With 99% of the air beneath us, the sky darkens and the horizon starts to bend.' });
+  kf({ s: k3, anc: E0, fov: 64, expo: 0.5, mode: 'dormant', name: 'KÁRMÁN LINE · 100 KM', sub: 'SPACE BEGINS BY CONVENTION',
+       cap: 'Meteors burn up below us, in the mesosphere at 50–85 km. The thin blue line on the horizon is the entire atmosphere.' });
+  kf({ s: k4, anc: E0, fov: 64, expo: 0.5, mode: 'dormant', name: 'LOW EARTH ORBIT · 408 KM', sub: 'ISS ALTITUDE · THERMOSPHERE',
+       cap: 'The International Space Station’s height. 7.66 km/s, one lap of the planet every 92 minutes. Here the 1 g torch drive lights.' });
+  kf({ s: { pos: add(E0, mul(norm(add(nB, mul(sunW, 0.7))), R_E * 3.6)), tgt: E0, up: [0, 1, 0] }, anc: E0, fov: 40, expo: 0.6, mode: 'scout',
+       name: 'HIGH ORBIT · 16,500 KM', sub: 'WHOLE-EARTH VIEW',
+       cap: 'The whole planet fits in view. The atmosphere is 100 km thick on a world 12,742 km across: thinner, to scale, than the skin of an apple.' });
+  kf({ s: { pos: MOONCAM, fwd: norm(vlerp(norm(sub(POS[4], MOONCAM)), norm(sub(E0, MOONCAM)), 0.56)), up: norm(sub(norm(sub(E0, MOONCAM)), norm(sub(POS[4], MOONCAM)))) },
+       anc: POS[4], fov: 62, expo: 0.55, mode: 'scout', name: 'THE MOON · 384,400 KM', sub: '1.28 LIGHT-SECONDS FROM HOME',
+       cap: 'Apollo took three days to get here. Burning at a constant 1 g, we arrive in about 2.5 hours, already doing ~90 km/s.' });
+  kf({ s: { pos: SUNCAM, tgt: [0, 0, 0], up: eN }, anc: [0, 0, 0], fov: 56, expo: 2.6e-6, mode: 'scout', name: 'THE SUN · 6.9 MILLION KM', sub: 'PARKER SOLAR PROBE DISTANCE',
+       cap: 'Parker Solar Probe’s record distance: 9.86 solar radii from the centre. Its heat shield faces about 1,400 °C. Venus and Mercury flashed past on the way in.' });
+  kf({ s: { pos: bodyCam(5, 2.6, 0.55, 0.75, 0.2), tgt: POS[5], up: eN }, anc: POS[5], fov: 50, expo: 1.2, mode: 'scout', name: 'MARS · 1.52 AU', sub: 'OLYMPUS MONS · VALLES MARINERIS',
+       cap: 'Valles Marineris is 4,000 km long; Olympus Mons is 22 km high, about two and a half Everests. Light from home now takes minutes.' });
+  kf({ s: { pos: bodyCam(6, 2.8, 0.55, 0.75, 0.2), tgt: POS[6], up: eN }, anc: POS[6], fov: 55, expo: 4, mode: 'scout', name: 'JUPITER · 5.2 AU', sub: '318 EARTH MASSES',
+       cap: 'More than twice the mass of every other planet combined. The Great Red Spot is a storm wider than Earth, watched since at least 1831.' });
+  kf({ s: { pos: SATCAM, tgt: POS[7], up: eN }, anc: POS[7], fov: 58, expo: 18, mode: 'scout', name: 'SATURN · 9.6 AU', sub: 'RINGS 282,000 KM ACROSS',
+       cap: 'The main rings span 282,000 km but are mostly tens of metres thick: water ice from dust grains to house-sized chunks, with the Cassini Division between.' });
+  kf({ s: { pos: NEPCAM, tgt: POS[9], up: eN }, anc: POS[9], fov: 50, expo: 90, mode: 'scout', name: 'ICE GIANTS · 19–30 AU', sub: 'URANUS PASSED · NEPTUNE',
+       cap: 'Uranus rolls around the Sun tipped 98° on its side. Neptune has the fastest winds measured in the Solar System, above 2,000 km/h.' });
+  kf({ s: { pos: add(mul(Xg, 122 * AU), mul(Yg, 0.5 * AU)), tgt: [0, 0, 0], up: eN }, anc: [0, 0, 0], fov: 50, expo: 140, mode: 'diag', name: 'HELIOPAUSE · 122 AU', sub: 'LOOKING BACK HOME',
+       cap: 'Voyager 1 crossed out of the Sun’s wind here in 2012. Looking back, the Sun is just the brightest star; Earth is lost in its glare.' });
+  kf({ s: { pos: mul(Xg, 0.8 * LY), tgt: GCW, up: Zg }, anc: [0, 0, 0], fov: 60, expo: 160, mode: 'diag', name: 'OORT CLOUD · 0.8 LY', sub: 'TRILLIONS OF COMETS · ALL INVISIBLE',
+       cap: 'Up to trillions of icy bodies, too dark and far apart ever to see. At 1 g we pass 0.8 c here, and the ship’s clock starts falling behind Earth’s.' });
+  kf({ s: { pos: mul(Xg, 4.3 * LY), tgt: GCW, up: Zg }, anc: [0, 0, 0], fov: 70, expo: 160, mode: 'diag', name: 'INTERSTELLAR · 4.3 LY', sub: 'NEAREST STARS ASTERN',
+       cap: 'Proxima Centauri, the nearest star, is 4.24 light-years from the Sun. Near light speed the sky crowds toward the bow and shifts blue.' });
+  kf({ s: { pos: modelToW([-4.5, -1.0, 9.0]), tgt: GCW, up: Zg }, anc: GCW, fov: 72, expo: 9, mode: 'diag', name: 'GALACTIC SURVEY · 32,000 LY', sub: 'ABOVE THE DISK · REST-FRAME VIEW',
+       cap: 'We climb out of the disk to see home: 100 to 400 billion stars in spiral arms. The ship rebuilds the rest-frame view; at this speed the real sky would collapse into a point ahead.' });
+  kf({ s: { pos: modelToW([-0.05, 0, 0.012]), tgt: GCW, up: Zg }, anc: GCW, fov: 75, expo: 0.45, mode: 'diag', name: 'GALACTIC CORE · 170 LY FROM SGR A*', sub: 'NUCLEAR STAR CLUSTER',
+       cap: 'The densest star field in the galaxy. About {ship} have passed on the ship’s clock; Earth’s clock reads about {earth}.' });
+  kf({ s: { pos: bh(26, 10), tgt: GCW, up: Zg }, anc: GCW, fov: 54, expo: 0.6, mode: 'combat', name: 'SAGITTARIUS A* · ACCRETION DISK', sub: '4.3 MILLION SOLAR MASSES',
+       cap: 'Four million Suns of mass inside a shadow smaller than Mercury’s orbit. Gas near the inner edge orbits at a large fraction of light speed.' });
+  kf({ s: { pos: bh(8, 5), tgt: GCW, up: Zg }, anc: GCW, fov: 70, expo: 0.42, mode: 'combat', name: 'EVENT HORIZON · 8 Rs', sub: 'LIGHT BENT OVER THE TOP',
+       cap: 'Light bends so hard you see the far side of the disk above and below the shadow. The Event Horizon Telescope imaged this hole in 2022.' });
+  kf({ s: { pos: bh(4.3, 2.5), tgt: GCW, up: Zg }, anc: GCW, fov: 96, expo: 0.36, mode: 'combat', name: 'FINAL APPROACH · 4.3 Rs', sub: 'TIDAL FORCE UNDER 0.001 g',
+       cap: 'Tidal stretch across your body here is under a thousandth of a g: a hole this massive would not spaghettify you at the horizon. A small one would.' });
+  var NW = K.length;
+  var BMASK = [0,0,0,0,0, 0,0,0,0,0, 0,0, 1,1,1, 0,0.3, 0,0,0];   // how much motion aberration is shown
+
+  function fwdAt(k, P){ return k.s.tgt ? norm(sub(k.s.tgt, P)) : k.s.fwd; }
+  // position between two keyframes: distance grows geometrically away from one anchor and shrinks toward the next
+  function segPos(a, b, e){
+    var L = len(sub(b.s.pos, a.s.pos)); if (L < 1e-9) return a.s.pos;
+    var rA = Math.max(len(sub(a.s.pos, a.anc)), 1e-3), rB = Math.max(len(sub(b.s.pos, b.anc)), 1e-3), hf = L / 2;
+    var x = e < 0.5 ? rA * (Math.pow((hf + rA) / rA, 2 * e) - 1) : L - rB * (Math.pow((hf + rB) / rB, 2 * (1 - e)) - 1);
+    return add(a.s.pos, mul(sub(b.s.pos, a.s.pos), x / L));
+  }
+  function pose(prog){
+    var k = clamp(Math.floor(prog), 0, NW - 2), m = clamp(prog - k, 0, 1), e = ease(m);
+    var a = K[k], b = K[k + 1], P, f, up, hDisp = null;
+    if (a.s.asc && b.s.asc) {
+      hDisp = logLerp(a.s.asc[0], b.s.asc[0], e);
+      var dr = lerp(a.s.asc[1], b.s.asc[1], e), pit = lerp(a.s.asc[2], b.s.asc[2], e);
+      var s = ascentPose(hDisp, dr, pit); P = s.pos; f = s.fwd; up = s.up;
+    } else {
+      P = segPos(a, b, e);
+      up = norm(vlerp(a.s.up, b.s.up, e));
+      f = slerpDir(fwdAt(a, P), fwdAt(b, P), e, up);
+    }
+    return { k: k, m: m, e: e, P: P, f: f, up: up, hDisp: hDisp, fov: lerp(a.fov, b.fov, e), expo: logLerp(a.expo, b.expo, e), bmask: lerp(BMASK[k], BMASK[k + 1], e) };
+  }
+  function basisFrom(f, up){
+    var r = cross(f, up); if (len(r) < 1e-6) r = cross(f, [0, 0, 1]); r = norm(r);
+    return [r, cross(r, f), f];
+  }
+
+  /* ---------- telemetry: path length -> 1 g relativistic brachistochrone ---------- */
+  var NS = 6000, cum = new Float64Array(NS + 1), prevP = pose(0).P;
+  for (var si = 1; si <= NS; si++) { var pp = pose(si / NS * (NW - 1)).P; cum[si] = cum[si - 1] + len(sub(pp, prevP)); prevP = pp; }
+  function sAt(prog){ var x = clamp(prog / (NW - 1), 0, 1) * NS, i = Math.min(Math.floor(x), NS - 1); return lerp(cum[i], cum[i + 1], x - i); }
+  var S_LEO = sAt(4), L_TOT = sAt(NW - 1) - S_LEO, A_KM = G0;    // 1 g in km/s^2
+  function relSeg(s){   // one burn of length s from rest at 1 g: gamma, beta, proper time, coordinate time
+    var x = A_KM * s / (C * C), q = Math.sqrt(x * (x + 2));
+    return { gam: 1 + x, beta: q / (1 + x), tau: (C / A_KM) * Math.log1p(x + q), t: (C / A_KM) * q };
+  }
+  function burn(s){
+    s = clamp(s, 0, L_TOT);
+    var half = L_TOT / 2, m = relSeg(half);
+    if (s <= half) { var a = relSeg(s); return { beta: a.beta, gam: a.gam, tau: a.tau, t: a.t, flip: false }; }
+    var r = relSeg(L_TOT - s);
+    return { beta: r.beta, gam: r.gam, tau: 2 * m.tau - r.tau, t: 2 * m.t - r.t, flip: true };
+  }
+  var ROCKET = [[0.92, 0, 0], [2, 0.1, 25], [12, 0.45, 70], [35, 1.3, 140], [70, 2.3, 175], [100, 2.9, 195], [200, 4.6, 300], [408, 7.66, 530]];
+  function rocket(h){
+    for (var i = 0; i < ROCKET.length - 1; i++) if (h <= ROCKET[i + 1][0]) {
+      var t = (Math.log(h) - Math.log(ROCKET[i][0])) / (Math.log(ROCKET[i + 1][0]) - Math.log(ROCKET[i][0]));
+      t = clamp(t, 0, 1); return [lerp(ROCKET[i][1], ROCKET[i + 1][1], t), lerp(ROCKET[i][2], ROCKET[i + 1][2], t)];
+    }
+    return [7.66, 530];
+  }
+  // US Standard Atmosphere 1976 below 86 km, then a thermosphere table
+  var ISA = [[0, 288.15, -6.5, 101325], [11, 216.65, 0, 22632.06], [20, 216.65, 1.0, 5474.889], [32, 228.65, 2.8, 868.0187], [47, 270.65, 0, 110.9063], [51, 270.65, -2.8, 66.93887], [71, 214.65, -2.0, 3.956420]];
+  var THERMO = [[86, 186.87, 0.3734], [100, 195.08, 0.032], [120, 360, 0.00254], [200, 854, 8.47e-5], [408, 1000, 3.0e-6], [2000, 1000, 1e-9]];
+  function atmos(h){
+    if (h < 86) {
+      var L = ISA[0];
+      for (var i = ISA.length - 1; i >= 0; i--) if (h >= ISA[i][0]) { L = ISA[i]; break; }
+      var T = L[1] + L[2] * (h - L[0]);
+      var P = L[2] === 0 ? L[3] * Math.exp(-34.1632 * (h - L[0]) / L[1]) : L[3] * Math.pow(L[1] / T, 34.1632 / L[2]);
+      return [T, P];
+    }
+    for (var j = 0; j < THERMO.length - 1; j++) if (h <= THERMO[j + 1][0]) {
+      var t = (h - THERMO[j][0]) / (THERMO[j + 1][0] - THERMO[j][0]);
+      return [lerp(THERMO[j][1], THERMO[j + 1][1], t), logLerp(THERMO[j][2], THERMO[j + 1][2], t)];
+    }
+    return [1000, 1e-9];
+  }
+  function layer(h){ return h < 12 ? 'TROPOSPHERE' : h < 50 ? 'STRATOSPHERE' : h < 85 ? 'MESOSPHERE' : h < 100 ? 'THERMOSPHERE' : h < 700 ? 'THERMOSPHERE · SPACE' : 'EXOSPHERE'; }
+
+  function tele(ps){
+    var o = { P: ps.P }, P = ps.P;
+    o.dE = Math.max(len(sub(P, E0)) - R_E, 0.01);
+    o.dBH = len(sub(P, GCW)) / RS;
+    if (ps.hDisp !== null) {
+      var rk = rocket(ps.hDisp); o.v = rk[0]; o.ship = o.earth = rk[1]; o.gam = 1; o.atmo = true; o.h = ps.hDisp; o.flip = false;
+    } else {
+      var b = burn(sAt(ps.k + ps.m) - S_LEO);
+      o.v = Math.max(b.beta * C, o.dE < 60000 ? 7.66 * smooth(60000, 7000, o.dE) : 0);
+      o.ship = 530 + b.tau; o.earth = 530 + b.t; o.gam = b.gam; o.flip = b.flip; o.atmo = false;
+      if (o.dBH < 2000) { var vo = C * Math.sqrt(0.5 / Math.max(o.dBH - 1, 0.5)); if (vo > o.v) { o.v = Math.min(vo, C * 0.9); o.gam = 1 / Math.sqrt(1 - Math.pow(o.v / C, 2)); } }
+    }
+    var gsum = 0;
+    for (var i = 0; i < 10; i++) { var r = len(sub(P, POS[i])); gsum += GMB[i] / (r * r); }
+    var rb = o.dBH * RS; gsum += GM_BH / (rb * rb);
+    o.g = gsum / G0;
+    o.tidal = 2 * GM_BH * 0.002 / (rb * rb * rb) / G0;
+    o.gravDil = o.dBH > 1.6 ? 1 / Math.sqrt(1 - 1.5 / o.dBH) : 99;
+    return o;
+  }
+
+  /* ---------- HUD ---------- */
+  var el = {};
+  ['wpTxt','coordTxt','modeTxt','statusTxt','vNum','vUnit','wpNum','arcL','arcR','blipE','blipT','gTxt','gamTxt',
+   's1L','s1V','s2L','s2V','s3L','s3V','s4L','s4V','ladL0','ladL1','ladL2','ladL3','ladL4','ladR0','ladR1','ladR2','ladR3','ladR4',
+   'cue','flash','skyline','cap','capT','capX'].forEach(function(id){ el[id] = $(id); });
+  var parts = Array.prototype.slice.call(hud.querySelectorAll('.part'));
+  hud.querySelectorAll('.part path, .part line, .part rect, .part circle, .part polygon').forEach(function(n){
+    if (!n.classList.contains('gfill') && !n.classList.contains('track')) n.setAttribute('pathLength', '1');
+  });
+  parts.forEach(function(p, i){
+    var b = p.getBBox(), cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+    p.style.setProperty('--dx', (800 - cx) + 'px'); p.style.setProperty('--dy', (450 - cy) + 'px');
+    p.style.setProperty('--rot', ((i % 2 ? 1 : -1) * (40 + (i * 37) % 120)) + 'deg');
+    p.style.setProperty('--bd', ((i * 0.061) % 0.6).toFixed(3) + 's');
+  });
+  var cache = {};
+  function setText(node, key, v){ if (cache[key] !== v) { cache[key] = v; node.textContent = v; } }
+  function fmtInt(n){ return Math.round(n).toLocaleString('en-US'); }
+  function sig3(n){ return n >= 100 ? fmtInt(n) : n >= 10 ? n.toFixed(1) : n.toFixed(2); }
+  function fmtDist(km){
+    if (km < 1) return Math.round(km * 1000) + ' m';
+    if (km < 1e7) return fmtInt(km) + ' km';
+    var au = km / AU; if (au < 20000) return sig3(au) + ' AU';
+    return sig3(km / LY) + ' ly';
+  }
+  function fmtTime(s){
+    if (s < 120) return Math.round(s) + ' s';
+    if (s < 7200) return (s / 60).toFixed(1) + ' min';
+    if (s < 3 * 86400) return (s / 3600).toFixed(1) + ' h';
+    if (s < 2 * 31557600) return (s / 86400).toFixed(1) + ' days';
+    return sig3(s / 31557600) + ' yr';
+  }
+  function fmtSpeed(v){
+    if (v < 10) return [v.toFixed(2), 'KM / S'];
+    if (v < 3000) return [fmtInt(v), 'KM / S'];
+    var b = v / C, n = b < 0.99 ? 3 : Math.min(12, Math.ceil(-Math.log10(1 - b)) + 2);
+    return [b.toFixed(n), '× SPEED OF LIGHT'];
+  }
+  function fmtG(g){ return g >= 1e4 ? fmtInt(g) + ' g' : g >= 0.01 ? g.toFixed(2) + ' g' : g.toExponential(1).replace('e', '×10^') + ' g'; }
+  var curMode = '';
+  var MODE_TXT = { dormant: 'ASCENT · DORMANT', scout: 'SCOUT MODE LOCK', diag: 'DIAGNOSTIC LOCK', combat: 'COMBAT MODE LOCK' };
+  function setMode(m){ if (m === curMode) return; curMode = m; body.setAttribute('data-mode', m); setText(el.modeTxt, 'mode', MODE_TXT[m]); }
+  var capIdx = -1;
+  function setCaption(i, t){
+    if (i === capIdx) return; capIdx = i;
+    el.cap.classList.add('swap');
+    setTimeout(function(){
+      el.capT.textContent = K[i].name;
+      el.capX.textContent = K[i].cap.replace('{ship}', fmtTime(t.ship)).replace('{earth}', fmtTime(t.earth));
+      el.cap.classList.remove('swap');
+    }, 260);
+  }
+
+  function drawHud(ps, t, ov){
+    var idx = ps.m > 0.5 ? ps.k + 1 : ps.k, kk = K[idx];
+    var v = ov && ov.v != null ? ov.v : t.v;
+    var sp = fmtSpeed(v);
+    setText(el.vNum, 'v', sp[0]); setText(el.vUnit, 'vu', sp[1]);
+    el.arcL.style.strokeDasharray = (clamp(Math.log10(1 + v * 1000) / Math.log10(C * 1000), 0, 1) * 100).toFixed(1) + ' 100';
+    setText(el.gamTxt, 'gam', 'γ ' + (t.gam < 1000 ? t.gam.toFixed(3) : fmtInt(t.gam)));
+    el.arcR.style.strokeDasharray = (clamp((Math.log10(t.g) + 12) / 17, 0.01, 1) * 100).toFixed(1) + ' 100';
+    setText(el.gTxt, 'g', fmtG(t.g));
+    var slots;
+    if (t.atmo) {
+      var a = atmos(t.h), Pp = a[1];
+      slots = [['ALTITUDE', (t.h < 10 ? t.h.toFixed(2) : fmtInt(t.h)) + ' km'],
+               ['OUTSIDE AIR', Math.round(a[0] - 273.15) + ' °C · ' + (Pp >= 100 ? fmtInt(Pp / 100) + ' hPa' : Pp >= 0.01 ? Pp.toPrecision(2) + ' Pa' : Pp.toExponential(1) + ' Pa')],
+               ['MISSION CLOCK', 'T+ ' + fmtTime(t.ship)], ['LAYER', layer(t.h)]];
+    } else if (t.dBH < 1e5) {
+      slots = [['FROM SGR A*', t.dBH.toFixed(1) + ' Rs · ' + fmtDist(t.dBH * RS)], ['TIDAL (2 M BODY)', fmtG(t.tidal)],
+               ['SHIP CLOCK', fmtTime(t.ship)], ['TIME DILATION', (t.gravDil * t.gam).toFixed(3) + '×']];
+    } else {
+      slots = [['FROM EARTH', fmtDist(t.dE)], ['COMMS DELAY', fmtTime(t.dE / C)], ['SHIP CLOCK', fmtTime(t.ship)], ['EARTH CLOCK', fmtTime(t.earth)]];
+    }
+    for (var i = 0; i < 4; i++) { setText(el['s' + (i + 1) + 'L'], 'sl' + i, slots[i][0]); setText(el['s' + (i + 1) + 'V'], 'sv' + i, slots[i][1]); }
+    var lg = Math.log10(Math.max(t.dE, 0.5));
+    for (var j = 0; j < 5; j++) {
+      setText(el['ladL' + j], 'll' + j, fmtDist(Math.pow(10, lg + (2 - j) * 0.5)));
+      setText(el['ladR' + j], 'lr' + j, fmtSpeed(Math.min(v * Math.pow(10, (2 - j) * 0.25), C * 0.99))[0]);
+    }
+    var out = clamp(Math.log10(Math.max(t.dE, 1)) / 17.4, 0, 1);
+    el.blipE.setAttribute('cx', (215 - out * 62).toFixed(1)); el.blipE.setAttribute('cy', (190 + out * 62).toFixed(1));
+    el.blipT.setAttribute('cy', (110 + clamp(1 - Math.log10(Math.max(t.dBH, 1)) / 10.3, 0, 1) * 80).toFixed(1));
+    setText(el.wpTxt, 'wp', 'WAYPOINT ' + String(idx + 1).padStart(2, '0') + ' · ' + kk.name);
+    setText(el.wpNum, 'wpn', String(idx + 1).padStart(2, '0'));
+    setText(el.coordTxt, 'co', kk.sub);
+    if (!ov) {
+      setMode(kk.mode);
+      var st = loaded < want ? 'STREAMING NASA IMAGERY ' + loaded + '/' + want :
+        t.atmo ? (t.h < 1.5 ? 'LIFTOFF' : t.h < 16 ? 'MAX-Q · THROTTLE DOWN' : t.h < 60 ? 'STAGE 1 BURN' : t.h < 90 ? 'MECO · STAGE SEPARATION' : t.h < 300 ? 'SECOND STAGE BURN' : 'ORBIT INSERTION') :
+        t.dBH < 2000 ? 'ORBITING SGR A* · HOLD STEADY' : t.flip ? 'FLIPPED · BRAKING AT 1.00 g' : 'TORCH DRIVE · 1.00 g';
+      setText(el.statusTxt, 'st', st);
+      setCaption(idx, t);
+    }
+    // the city drops away in the first kilometres
+    var hh = t.atmo ? t.h : 1e3, drop = smooth(0.92, 3.5, hh);
+    el.skyline.style.transform = 'translateY(' + (drop * 100).toFixed(2) + '%)';
+    el.skyline.style.opacity = (1 - drop).toFixed(3);
+  }
+
+  /* ---------- brackets on real objects ---------- */
+  var MARKS = NAMES_B.map(function(n, i){ return { name: n, body: i }; }).concat([
+    { name: 'SGR A*', pos: GCW },
+    { name: 'VOYAGER 1', pos: mul(radecW(258.0, 12.0), 169 * AU) },
+    { name: 'PROXIMA CENTAURI', pos: mul(radecW(217.4289, -62.6795), 4.2465 * LY) },
+    { name: 'ALPHA CENTAURI A·B', pos: mul(radecW(219.9021, -60.8340), 4.344 * LY) },
+    { name: 'ANDROMEDA · M31', pos: mul(radecW(10.6847, 41.2690), 2.537e6 * LY) },
+    { name: 'LARGE MAGELLANIC CLOUD', pos: mul(radecW(80.894, -69.756), 158200 * LY) }
+  ]);
+  var markHost = $('marks');
+  MARKS.forEach(function(mk){
+    var d = document.createElement('div'); d.className = 'mk'; d.innerHTML = '<i></i><span></span>';
+    markHost.appendChild(d); mk.el = d; mk.lbl = d.querySelector('span'); mk.on = false;
+  });
+  function aberrJS(d, beta){
+    if (beta < 1e-4) return d;
+    var cr = (d[2] - beta) / (1 - beta * d[2]), s = Math.hypot(d[0], d[1]), sr = Math.sqrt(Math.max(1 - cr * cr, 0));
+    return s > 1e-9 ? [d[0] / s * sr, d[1] / s * sr, cr] : [0, 0, cr];
+  }
+  function drawMarks(P, Bs, tanF, beta, k){
+    var W = canvas.clientWidth, H = canvas.clientHeight, dSun = len(P) / AU;
+    MARKS.forEach(function(mk){
+      var pos = mk.body != null ? POS[mk.body] : mk.pos, rel = sub(pos, P), dist = len(rel), show = false;
+      var radius = mk.body != null ? RAD[mk.body] : 0;
+      if (mk.body != null) show = dSun < 300 && k >= 5 && radius / dist < Math.sin(2.5 * D2R) && !(mk.body === 3 && dist < 2e5);
+      else if (mk.name === 'SGR A*') show = k >= 11 && dist / RS > 5000;
+      else if (mk.name === 'VOYAGER 1') show = dSun > 40 && dSun < 3000;
+      else if (mk.name.indexOf('CENTAURI') > -1) show = k >= 11 && k <= 14;
+      else show = k >= 14 && k <= 16;
+      var x = 0, y = 0;
+      if (show) {
+        var d = [dot(rel, Bs[0]) / dist, dot(rel, Bs[1]) / dist, dot(rel, Bs[2]) / dist];
+        d = aberrJS(d, -beta);
+        if (d[2] < 0.05) show = false;
+        else { x = W / 2 + d[0] / d[2] / tanF * H / 2; y = H / 2 - d[1] / d[2] / tanF * H / 2; show = x > 30 && x < W - 30 && y > 40 && y < H - 40; }
+      }
+      if (show !== mk.on) { mk.on = show; mk.el.style.display = show ? 'block' : 'none'; }
+      if (show) {
+        mk.el.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
+        var lbl = mk.name + ' <em>' + fmtDist(dist) + '</em>';
+        if (mk.last !== lbl) { mk.last = lbl; mk.lbl.innerHTML = lbl; }
+      }
+    });
+  }
+
+  /* ---------- story cards ---------- */
+  var io = new IntersectionObserver(function(es){ es.forEach(function(e){ if (e.isIntersecting) e.target.classList.add('lit'); }); }, { threshold: 0.3 });
+  document.querySelectorAll('.card').forEach(function(c){ io.observe(c); });
+
+  /* ---------- scroll ---------- */
+  var progress = 0, target = 0, lastY = window.scrollY, armed = false, shock = null;
+  function maxScroll(){ return Math.max(1, document.documentElement.scrollHeight - window.innerHeight); }
+  function readScroll(){
+    if (shock) return;
+    var y = window.scrollY, p = clamp(y / maxScroll(), 0, 1);
+    target = p * (NW - 1);
+    el.cue.style.opacity = p > 0.01 ? '0' : '1';
+    if (target >= NW - 1 - 0.03) armed = true;
+    else if (armed && y < lastY - 20) { lastY = y; eject(); return; }
+    lastY = y;
+  }
+  window.addEventListener('scroll', readScroll, { passive: true });
+  function block(e){ if (shock) e.preventDefault(); }
+  window.addEventListener('wheel', block, { passive: false });
+  window.addEventListener('touchmove', block, { passive: false });
+  window.addEventListener('keydown', function(e){ if (shock && ['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].indexOf(e.key) > -1) e.preventDefault(); });
+  function boot(){
+    hud.classList.remove('boot', 'breach'); void hud.getBoundingClientRect(); hud.classList.add('boot');
+    clearTimeout(boot.t); boot.t = setTimeout(function(){ hud.classList.remove('boot'); }, 2600);
+  }
+  var DUR = reduce ? 1200 : 4300, lastBH = [0, 0.04, 1];
+  function eject(){
+    if (shock) return;
+    armed = false;
+    shock = { t0: performance.now(), swapped: false, booted: false };
+    html.classList.add('locked');
+    hud.classList.remove('boot'); hud.classList.add('breach');
+  }
+  $('eject').addEventListener('click', eject);
+  readScroll(); progress = target;
+
+  /* ---------- resolution: native pixels first; a slow GPU loses ray steps before it loses sharpness ---------- */
+  var TIERS = [[1, 260], [1, 190], [1, 140], [0.85, 140], [0.75, 120], [0.6, 110], [0.45, 100], [0.33, 90]];
+  var tier = 0, scale = 1, steps = 260, msAvg = 16, frames = 0, calm = 0, failedAt = [];
+  var dprCap = Math.min(window.devicePixelRatio || 1, 2);
+  function fit(){
+    var w = Math.max(2, Math.round(canvas.clientWidth * dprCap * scale)), h = Math.max(2, Math.round(canvas.clientHeight * dprCap * scale));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
+  }
+  function setTier(t){ tier = clamp(t, 0, TIERS.length - 1); scale = TIERS[tier][0]; steps = TIERS[tier][1]; fit(); }
+  window.addEventListener('resize', function(){ fit(); readScroll(); });
+  fit();
+  var mx = 0, my = 0, tmx = 0, tmy = 0;
+  window.addEventListener('pointermove', function(e){ tmx = e.clientX / window.innerWidth - 0.5; tmy = e.clientY / window.innerHeight - 0.5; }, { passive: true });
+
+  var bodyBuf = new Float32Array(40), ptBuf = new Float32Array(30), sunBuf = new Float32Array(30), irrBuf = new Float32Array(10), rotBuf = new Float32Array(90);
+  for (var bi = 0; bi < 10; bi++) for (var bj = 0; bj < 9; bj++) rotBuf[bi * 9 + bj] = (BROT[bi] || BROT[1])[bj];
+  gl.uniformMatrix3fv(U.uBRot, false, rotBuf);
+  gl.uniform1fv(U.uRad, new Float32Array(RAD));
+  gl.uniform3fv(U.uSatPole, SAT_POLE);
+  gl.uniformMatrix3fv(U.uSkyMat, false, rowsMat(Xg, Zg, Yg));
+  gl.uniformMatrix3fv(U.uGalRot, false, rowsMat(Xg, Yg, Zg));
+  gl.uniformMatrix3fv(U.uBHRot, false, colsMat(mul(Yg, -1), Zg, mul(Xg, -1)));
+  var SUN_I = 20, L_SUN = SUN_I / (Math.PI * Math.pow(RAD[0] / AU, 2));
+  function phaseLambert(a){ return (Math.sin(a) + (Math.PI - a) * Math.cos(a)) / Math.PI; }
+  function galDensity(m){ var R = Math.hypot(m[0], m[1]); return Math.exp(-R / 2.6 - Math.abs(m[2]) / 0.3) + 6 * Math.exp(-Math.hypot(m[0], m[1], m[2] * 1.6) / 0.35) + 8 * Math.exp(-Math.hypot(m[0], m[1], m[2]) / 0.01); }
+  var SUN_DENS = galDensity([-8.178, 0, 0.0208]);
+
+  /* ---------- frame ---------- */
+  var t0 = performance.now(), prev = t0;
+  function frame(now){
+    var dt = now - prev; prev = now;
+    msAvg += (dt - msAvg) * 0.05;
+    if (++frames % (msAvg > 80 ? 6 : 30) === 0) {
+      if (msAvg > 24 && tier < TIERS.length - 1) { failedAt[tier] = now; setTier(tier + (msAvg > 80 ? 3 : 1)); msAvg = 17; calm = 0; }
+      else if (msAvg < 17.5 && tier > 0 && ++calm >= 8 && now - (failedAt[tier - 1] || -1e9) > 20000) { setTier(tier - 1); calm = 0; }
+    }
+    var time = (now - t0) / 1000;
+    var ov = null, collapse = 0, dOverride = null;
+    if (shock) {
+      var s = clamp((now - shock.t0) / DUR, 0, 1);
+      if (s < 0.5) {
+        var c = s / 0.5;
+        collapse = Math.pow(c, 1.4);
+        dOverride = logLerp(4.3, 1.03, ease(c));
+        ov = { v: lerp(0.39 * C, C * 0.9999, c) };
+        setMode('combat');
+        setText(el.statusTxt, 'st', c < 0.5 ? 'HULL BREACH · CROSSING THE HORIZON' : 'VESSEL COLLAPSING');
+        el.flash.style.opacity = Math.pow(Math.max(0, (c - 0.78) / 0.22), 2).toFixed(3);
+        if (!reduce) canvas.style.transform = 'translate(' + ((Math.random() - .5) * 18 * c).toFixed(1) + 'px,' + ((Math.random() - .5) * 18 * c).toFixed(1) + 'px)';
+      } else {
+        if (!shock.swapped) {
+          shock.swapped = true;
+          window.scrollTo(0, 0); lastY = 0; target = 0; progress = 0;
+          hud.classList.remove('breach'); canvas.style.transform = '';
+        }
+        var r = (s - 0.5) / 0.5;
+        if (r > 0.18 && !shock.booted) { shock.booted = true; boot(); }
+        el.flash.style.opacity = Math.max(0, 1 - r * 2.6).toFixed(3);
+        ov = { v: 0 };
+        setMode('dormant');
+        setText(el.statusTxt, 'st', r < 0.55 ? 'REBUILDING VESSEL' : 'BACK ON THE PAD · ' + launchLabel);
+        if (s >= 1) { shock = null; ov = null; html.classList.remove('locked'); el.flash.style.opacity = '0'; }
+      }
+    }
+
+    progress += (target - progress) * (reduce ? 1 : 0.07);
+    var ps = pose(progress);
+    if (dOverride != null) ps.P = bhToW(mul(norm(wToBh(ps.P)), dOverride));
+    var t = tele(ps);
+    // a little look-around with the pointer, in open space only
+    mx += (tmx - mx) * 0.04; my += (tmy - my) * 0.04;
+    var look = ps.hDisp === null ? 1 : 0;
+    var Bs = basisFrom(ps.f, ps.up);
+    var f2 = norm(add(add(Bs[2], mul(Bs[0], mx * 0.07 * look)), mul(Bs[1], -my * 0.05 * look)));
+    Bs = basisFrom(f2, ps.up);
+    var tanF = Math.tan(ps.fov * D2R / 2);
+    var betaVis = Math.min(t.v / C, 0.97) * ps.bmask;
+    var P = ps.P;
+
+    // bodies, camera-relative
+    var dSunAU = len(P) / AU;
+    var bodiesOn = dSunAU < 3000 ? 1 : 0;
+    for (var i = 0; i < 10; i++) {
+      var rel = sub(POS[i], P), dist = len(rel), dir = mul(rel, 1 / dist);
+      bodyBuf[i * 4] = dir[0]; bodyBuf[i * 4 + 1] = dir[1]; bodyBuf[i * 4 + 2] = dir[2]; bodyBuf[i * 4 + 3] = bodiesOn ? dist / RAD[i] : 0;
+      var toSun = len(POS[i]) > 1 ? norm(mul(POS[i], -1)) : [0, 1, 0];
+      sunBuf[i * 3] = toSun[0]; sunBuf[i * 3 + 1] = toSun[1]; sunBuf[i * 3 + 2] = toSun[2];
+      var rAUb = Math.max(len(POS[i]) / AU, 1e-6), irr = SUN_I / (rAUb * rAUb);
+      irrBuf[i] = i === 0 ? 0 : irr;
+      var alpha = RAD[i] / dist, flux;
+      if (i === 0) flux = [L_SUN * Math.PI * alpha * alpha, L_SUN * Math.PI * alpha * alpha * 0.95, L_SUN * Math.PI * alpha * alpha * 0.88];
+      else { var ph = phaseLambert(Math.acos(clamp(dot(mul(dir, -1), toSun), -1, 1))); flux = ALB[i].map(function(a){ return a * irr * ph * alpha * alpha * (i === 7 ? 1.8 : 1); }); }
+      ptBuf[i * 3] = flux[0]; ptBuf[i * 3 + 1] = flux[1]; ptBuf[i * 3 + 2] = flux[2];
+    }
+    var earthNear = len(sub(P, E0)) / R_E < 100 ? 1 : 0;
+    var gm = wToModel(P), dSunKpc = len(P) / KPC;
+    var dens = galDensity(gm) / SUN_DENS;
+    var bhL = wToBh(P), dRs = len(bhL);
+
+    gl.uniform2f(U.uRes, canvas.width, canvas.height);
+    gl.uniform1f(U.uTime, time);
+    gl.uniform1f(U.uTanFov, tanF);
+    gl.uniform1f(U.uBeta, betaVis);
+    gl.uniform1f(U.uCollapse, collapse);
+    gl.uniform1f(U.uExposure, ps.expo);
+    gl.uniformMatrix3fv(U.uCamRot, false, colsMat(Bs[0], Bs[1], Bs[2]));
+    gl.uniform4fv(U.uBody, bodyBuf); gl.uniform3fv(U.uPt, ptBuf); gl.uniform3fv(U.uSunB, sunBuf); gl.uniform1fv(U.uIrr, irrBuf);
+    gl.uniform1f(U.uBodiesOn, bodiesOn); gl.uniform1f(U.uEarthNear, earthNear); gl.uniform1f(U.uDetailOn, detailOn);
+    gl.uniform1f(U.uTexW, 1 - smooth(0.05, 1.5, dSunKpc));
+    gl.uniform1f(U.uSkyGain, 0.003);
+    gl.uniform1f(U.uGalGain, 0.1 * lerp(1, 0.03, smooth(6.5, 8.1, dSunKpc)));   // inside the bulge the diffuse glow would swamp the hole; keep it a backdrop
+    gl.uniform1f(U.uStarGain, 0.004 * (1 + 0.35 * Math.log(Math.max(dens, 1))) + smooth(6.5, 8.1, dSunKpc) * 0.5 / ps.expo);   // the core's crowded starfield stays visible at hole exposures
+    gl.uniform3f(U.uGalCam, gm[0], gm[1], gm[2]);
+    gl.uniform1f(U.uBHOn, dRs < 3000 ? 1 : 0);
+    gl.uniform1f(U.uDiskVis, smooth(2500, 300, dRs));
+    gl.uniform3f(U.uBHCam, bhL[0], bhL[1], bhL[2]);
+    gl.uniform1i(U.uSteps, steps);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    drawHud(ps, t, ov);
+    drawMarks(P, Bs, tanF, betaVis, ps.m > 0.5 ? ps.k + 1 : ps.k);
+    requestAnimationFrame(frame);
+  }
+  boot();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
