@@ -6,6 +6,12 @@ Scroll, and the page flies with real physics up through the atmosphere, past the
 
 **Live:** https://nikhilkhannaofficialgit.github.io/earth-to-black-hole/
 
+[![The ship at 8 Schwarzschild radii from Sagittarius A*, with the lensed accretion disk arching over the shadow](docs/event-horizon.jpg)](https://nikhilkhannaofficialgit.github.io/earth-to-black-hole/#stage-19)
+
+[![The launch site at 920 m, with altitude, outside air and mission clock on the HUD](docs/launch.jpg)](https://nikhilkhannaofficialgit.github.io/earth-to-black-hole/#stage-1)
+
+Jump to any waypoint with `#stage-1` to `#stage-20` at the end of the URL.
+
 One HTML file, raw WebGL2, no framework and no build step. Every frame is ray-marched in a single fragment shader.
 
 ## The route
